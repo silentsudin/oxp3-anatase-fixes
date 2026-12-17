@@ -534,7 +534,8 @@ do_install() {
         printf '  layer:  %s\n' "${missing[@]##*/}"
         printf '  remove: %s\n' "${un[@]}"
         if (( ${#missing[@]} )); then
-            sudo rpm-ostree install "${missing[@]}" "${un[@]/#/--uninstall=}"
+            rpm_ostree_layer "$locals" "${missing[@]}" "${un[@]/#/--uninstall=}" ||
+                die "rpm-ostree could not stage the kernel modules / firmware (see above)"
         else
             sudo rpm-ostree uninstall "${un[@]}"
         fi

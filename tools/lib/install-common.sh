@@ -1924,6 +1924,115 @@ status_flatpak_gl() {
 # deployment state and the read-only status report
 # ---------------------------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------------------------
+# rpm-ostree layering when the image lags the Fedora repositories
+# ---------------------------------------------------------------------------------------------
+# Every rpm-ostree transaction resolves all layered packages again, against today's repositories.
+# When the image is older than the repositories, an image package can need a sibling at exactly its
+# own version that the repositories no longer carry. 2026-12-17: image 20261109.7 has glibc 2.44-2;
+# the user's layered mingw64-gcc pulls in redhat-rpm-config, which makes glibc.i686 require
+# glibc-gconv-extra.i686 = 2.44-2; updates has moved to 2.44-3 and updates-archive kept only the
+# x86_64 build, so the transaction (and with it our kmod/firmware layering) failed to depsolve.
+# rpm_ostree_layer then layers that exact build, Fedora-signed, from Koji, and removes it again on a
+# later run once the image no longer needs it (a layered copy would block the image update that
+# brings the next glibc). The list of such packages is KOJI_LAYERED.
+KOJI_LAYERED=/var/lib/oxp3-fixes/koji-layered
+
+# Fedora-signed build from Koji, checked against the distribution key; prints the file path.
+koji_signed_rpm() { # <name> <version> <release> <arch> <source package> <dest dir>
+    local name=$1 ver=$2 rel=$3 arch=$4 src=$5 dir=$6 key db kid f
+    key=$(ls /usr/share/pki/rpm-gpg/RPM-GPG-KEY-fedora-"$FEDORA"-x86_64 \
+             /etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-"$FEDORA"-x86_64 2>/dev/null | head -1)
+    [[ -n $key ]] || { echo "  no Fedora $FEDORA signing key on this system" >&2; return 1; }
+    f="$dir/$name-$ver-$rel.$arch.rpm"
+    db=$(mktemp -d) || return 1
+    if ! rpm --dbpath "$db" --import "$key" 2>/dev/null; then rm -rf "$db"; return 1; fi
+    kid=$(rpm --dbpath "$db" -q gpg-pubkey --qf '%{VERSION}\n' | head -1)
+    kid=${kid: -8}; kid=${kid,,}                 # Koji's signed/ directories use the short key id
+    if ! rpm --dbpath "$db" -K "$f" 2>/dev/null | grep -q 'digests signatures OK'; then
+        mkdir -p "$dir"
+        if ! curl -sfL --retry 3 -o "$f.part" \
+                "https://kojipkgs.fedoraproject.org/packages/$src/$ver/$rel/data/signed/$kid/$arch/${f##*/}"; then
+            rm -f "$f.part"; rm -rf "$db"
+            echo "  $name-$ver-$rel.$arch: not on Koji with the Fedora $FEDORA signature" >&2; return 1
+        fi
+        mv "$f.part" "$f"
+        if ! rpm --dbpath "$db" -K "$f" 2>/dev/null | grep -q 'digests signatures OK'; then
+            rm -f "$f"; rm -rf "$db"; echo "  ${f##*/}: signature check failed, not used" >&2; return 1
+        fi
+    fi
+    rm -rf "$db"; echo "$f"
+}
+
+# What a failed depsolve says the image needs at an exact version: one line per package,
+# "<requiring package> <name> <arch> <version> <release>", from rpm-ostree's error text.
+image_pinned_needs() { # <rpm-ostree log>
+    python3 -I - "$1" <<'PYEOF'
+import re, sys
+pat = re.compile(r'package (\S+) from @System requires \(?([^\s()]+)(?:\((x86-32|x86-64)\))?'
+                 r' = (?:\d+:)?([^\s),]+)')
+seen = set()
+for line in open(sys.argv[1], errors='replace'):
+    m = pat.search(line)
+    if not m:
+        continue
+    req, name, tag, evr = m.groups()
+    arch = {'x86-32': 'i686', 'x86-64': 'x86_64'}.get(tag, req.rsplit('.', 1)[-1])
+    if '-' not in evr:
+        continue
+    ver, rel = evr.rsplit('-', 1)
+    key = (name, arch, ver, rel)
+    if key not in seen:
+        seen.add(key); print(req, name, arch, ver, rel)
+PYEOF
+}
+
+# sudo rpm-ostree install <args...>, layering image-version packages the repositories dropped.
+rpm_ostree_layer() { # <requested local packages of the target deployment> <rpm-ostree install args...>
+    local locals=$1; shift
+    local log drop=() keep=() extra=() try rc line req name arch ver rel src f nevra new
+    log=$(mktemp) || return 1
+    # Koji packages layered by an earlier run: drop them unless this transaction needs them again
+    if [[ -r $KOJI_LAYERED ]]; then
+        while IFS= read -r nevra; do
+            [[ -n $nevra && " $locals " == *" $nevra "* ]] && drop+=( "--uninstall=$nevra" )
+        done < "$KOJI_LAYERED"
+    fi
+    for try in 1 2 3 4; do
+        sudo rpm-ostree install "$@" "${drop[@]}" "${extra[@]}" 2>&1 | tee "$log"; rc=${PIPESTATUS[0]}
+        if (( rc == 0 )); then
+            local all=( "${keep[@]}" ); for f in "${extra[@]}"; do all+=( "$(basename "$f" .rpm)" ); done
+            if (( ${#all[@]} )); then
+                sudo mkdir -p "${KOJI_LAYERED%/*}"
+                printf '%s\n' "${all[@]}" | sudo tee "$KOJI_LAYERED" >/dev/null
+            else
+                sudo rm -f "$KOJI_LAYERED"
+            fi
+            rm -f "$log"; return 0
+        fi
+        grep -q 'Could not depsolve' "$log" || break
+        new=0
+        while read -r req name arch ver rel; do
+            nevra="$name-$ver-$rel.$arch"
+            if [[ " ${drop[*]} " == *" --uninstall=$nevra "* ]]; then
+                # still needed: keep the copy an earlier run layered
+                local d=(); for f in "${drop[@]}"; do [[ $f == "--uninstall=$nevra" ]] || d+=( "$f" ); done
+                drop=( "${d[@]}" ); keep+=( "$nevra" ); new=1; continue
+            fi
+            [[ " ${extra[*]} " == *"/$nevra.rpm "* || " ${keep[*]} " == *" $nevra "* ]] && continue
+            src=$(rpm -q --qf '%{SOURCERPM}\n' "$req" 2>/dev/null | head -1)
+            src=${src%.src.rpm}; src=${src%-*}; src=${src%-*}
+            [[ -n $src ]] || src=$name
+            echo "  the image's $req needs $nevra, which the Fedora repositories no longer carry:"
+            echo "  layering Fedora's signed build from Koji (removed again once the image catches up)"
+            f=$(koji_signed_rpm "$name" "$ver" "$rel" "$arch" "$src" "$CACHE/koji") || continue
+            extra+=( "$f" ); new=1
+        done < <(image_pinned_needs "$log")
+        (( new )) || break
+    done
+    rm -f "$log"; return "${rc:-1}"
+}
+
 # State of the deployments: is one staged, and which layered local packages does the booted
 # one have?
 deploy_info() {
