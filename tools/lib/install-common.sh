@@ -1655,12 +1655,15 @@ host_mesa() {
 }
 
 flatpak_mesa() {
-    # The overrides directory is what the runtime merges; /run holds the copy made at boot, so a
-    # restore done after boot would still read as the image's Mesa through it.
-    local ref=$FLATPAK_RT/overrides/lib64/libvulkan_intel.so
-    [[ -e $ref ]] || ref=$FLATPAK_RT_FILES/lib64/libvulkan_intel.so
-    if [[ -e $ref ]] && cmp -s /usr/lib64/libvulkan_intel.so "$ref"; then
+    # Steam loads the live runtime under /run: a copy of the overrides taken when
+    # anatase-flatpak-extensions last started. Report that, not the overrides directory - an
+    # override restored after the copy (the 2026-11-27 boot race) is invisible to Steam.
+    local live=$FLATPAK_RT_FILES/lib64/libvulkan_intel.so
+    local ovr=${FLATPAK_RT:+$FLATPAK_RT/overrides/lib64/libvulkan_intel.so}
+    if [[ -e $live ]] && cmp -s /usr/lib64/libvulkan_intel.so "$live"; then
         echo "same as the host"
+    elif [[ -n $ovr && -e $ovr ]] && cmp -s /usr/lib64/libvulkan_intel.so "$ovr"; then
+        echo "ours in the overrides, not yet in the live runtime"
     else
         echo "Anatase's (not ours)"
     fi
@@ -1668,8 +1671,9 @@ flatpak_mesa() {
 
 refresh_flatpak_runtime() {
     if [[ -n $(flatpak ps --columns=application 2>/dev/null) ]]; then
-        echo "  Flatpak apps are running (Steam?): the Steam runtime picks this up after a reboot,"
-        echo "  or close them and run: sudo systemctl restart anatase-flatpak-extensions.service"
+        echo "  Flatpak apps are running (Steam?): the Steam runtime picks this up after a reboot"
+        echo "  (oxp3-mesa-keep runs before the runtime is registered), or after closing them and"
+        echo "  running ./oxp3-install.sh again"
         return 0
     fi
     sudo systemctl restart anatase-flatpak-extensions.service

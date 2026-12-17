@@ -97,6 +97,16 @@ if runtime_differs; then
     rm -rf "$tmp"
     (( failed )) && log "one or more Mesa files failed to reach the Flatpak runtime"
     [ -e "$rtdrv" ] && log "Flatpak runtime Mesa $want restored"
+    # The runtime only sees a copy of the overrides taken when anatase-flatpak-extensions
+    # starts. The unit is ordered before it at boot; if registration already ran anyway (this
+    # was started by hand, or the ordering was lost), ask for it again so the copy is redone.
+    # --no-block: never wait on a job that may be ordered after this one.
+    # Not while Flatpak apps run: the runtime is mounted under them and cannot be replaced.
+    if systemctl -q is-active anatase-flatpak-extensions.service 2>/dev/null &&
+        [ -z "$(flatpak ps --columns=application 2>/dev/null)" ]; then
+        systemctl --no-block try-restart anatase-flatpak-extensions.service 2>/dev/null &&
+            log "re-registering the Flatpak runtime so it picks up Mesa $want"
+    fi
 fi
 
 exit 0

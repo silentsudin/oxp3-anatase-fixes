@@ -1,7 +1,11 @@
 [Unit]
 Description=OXP3: restore the known-good Mesa build on the usroverlay before the session starts
 After=local-fs.target
-Before=display-manager.service
+# anatase-flatpak-extensions copies the runtime overrides into the Flatpak runtime's overlay
+# once, when it starts. Restoring the overrides after that copy leaves Game Mode Steam (a
+# Flatpak) on the image's Mesa for the whole boot: measured 2026-11-27, registration finished
+# at 10:01:39, the overrides were restored at 10:01:44, and Elden Ring ran Mesa 26.2.6.
+Before=anatase-flatpak-extensions.service display-manager.service
 ConditionPathExists=/usr/local/libexec/oxp3-mesa-keep
 
 [Service]
