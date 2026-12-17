@@ -61,6 +61,54 @@ if "--hdr-enabled" not in text:
     if not inserted:
         sys.exit("no gamescope_args -O eDP-1 line found")
     text = "\n".join(out) + "\n"
+# Launches that leave the Steam sandbox (Anatase's hrun, flatpak-spawn --host) and Flatpak
+# sub-sandboxes (umu under Heroic) are started by flatpak-session-helper and flatpak-portal.
+# Those are D-Bus activated by the user manager, so they inherit neither this session's
+# CPUAffinity nor its WINE_CPU_TOPOLOGY (files/anatase-gamemode-cpus.conf): such a game ran on
+# all 14 CPUs, LP E-cores included, with thread pools sized for 14. The launcher already
+# restarts both services for Gamemode; give them the session's placement first. The runtime
+# drop-ins are removed by the session unit's ExecStopPost (see the drop-in below).
+SPAWN_ANCHOR = "dbus-update-activation-environment --systemd DISPLAY"
+# The same host launches (Steam's hrun shortcut shim -> flatpak-spawn --host) get their
+# environment from flatpak-session-helper, i.e. this activation environment plus hrun's
+# allowlist. hrun forwards ENABLE_GAMESCOPE_WSI but not GAMESCOPE_WAYLAND_DISPLAY, and the
+# gamescope WSI layer only acts when that variable names the compositor socket: the layer
+# loads but passes through, the app presents through plain Xwayland and never sees the
+# HDR10/PQ surface formats (Moonlight flatpak: "No suitable HDR-capable Vulkan devices").
+# Publish the socket with the display; ExecStopPost removes it when the session ends.
+# Nothing outside Gamemode reads it: the layer only loads with ENABLE_GAMESCOPE_WSI=1.
+WSI_VAR = 'GAMESCOPE_WAYLAND_DISPLAY="$response_wl_display"'
+out = []
+for line in text.splitlines():
+    if line.startswith(SPAWN_ANCHOR) and "GAMESCOPE_WAYLAND_DISPLAY" not in line:
+        line = line.rstrip() + " " + WSI_VAR
+    out.append(line)
+text = "\n".join(out) + "\n"
+if WSI_VAR not in text:
+    sys.exit("no dbus-update-activation-environment DISPLAY line found")
+SPAWN_MARK = "# oxp3: host launches get the session CPU placement"
+if SPAWN_MARK not in text:
+    block = [
+        SPAWN_MARK,
+        'if [[ -n ${WINE_CPU_TOPOLOGY:-} ]]; then',
+        '    oxp3_cpus=$(taskset -pc $$ 2>/dev/null | sed -n "s/.*: //p")',
+        '    for oxp3_unit in flatpak-session-helper.service flatpak-portal.service; do',
+        '        oxp3_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/systemd/user/$oxp3_unit.d"',
+        '        mkdir -p "$oxp3_dir" && printf \'[Service]\\nCPUAffinity=%s\\nEnvironment=WINE_CPU_TOPOLOGY=%s\\n\' \\',
+        '            "$oxp3_cpus" "$WINE_CPU_TOPOLOGY" > "$oxp3_dir/50-oxp3-gamemode-cpus.conf"',
+        '    done',
+        '    systemctl --user daemon-reload || true',
+        'fi',
+    ]
+    out, inserted = [], False
+    for line in text.splitlines():
+        out.append(line)
+        if not inserted and line.startswith(SPAWN_ANCHOR):
+            out += block
+            inserted = True
+    if not inserted:
+        sys.exit("no dbus-update-activation-environment DISPLAY line found")
+    text = "\n".join(out) + "\n"
 open(dst, "w", encoding="utf-8").write(text)
 PY
         [[ $? -eq 0 ]] || { echo "could not build the patched launcher" >&2; exit 1; }
@@ -74,6 +122,12 @@ PY
 [Service]
 ExecStart=
 ExecStart=$target
+# The launcher gives flatpak-session-helper/flatpak-portal the session's CPU placement with
+# runtime drop-ins; take them away when the session ends, however it ends.
+ExecStopPost=-/usr/bin/rm -f %t/systemd/user/flatpak-session-helper.service.d/50-oxp3-gamemode-cpus.conf %t/systemd/user/flatpak-portal.service.d/50-oxp3-gamemode-cpus.conf
+ExecStopPost=-/usr/bin/systemctl --user daemon-reload
+# The launcher publishes gamescope's Wayland socket for host launches; withdraw it with the session.
+ExecStopPost=-/usr/bin/systemctl --user unset-environment GAMESCOPE_WAYLAND_DISPLAY
 CONF
         cp -f "$source_launcher" "$state/anatase-gamemode.orig"
         log "patched launcher installed at $target"
