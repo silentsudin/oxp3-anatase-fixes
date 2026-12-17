@@ -290,6 +290,33 @@ class HhdSmartBoostPatchTest(unittest.TestCase):
         self.assertEqual(sb.level, 1)
         self.assertEqual(self.maxes()[0], 3800000)
 
+    def test_top_level_raises_a_power_leaning_epp(self):
+        # Elden Ring 2026-11-27: level 2 with balance_power held E-cores at 2.8 of 3.6 GHz
+        top = len(self.gpu.SMART_BOOST_LEVELS_KHZ) - 1
+        self.assertEqual(self.gpu.smart_epp(top, "balance_power"), "balance_performance")
+        self.assertEqual(self.gpu.smart_epp(top, "power"), "balance_performance")
+
+    def test_top_level_keeps_a_performance_leaning_epp(self):
+        top = len(self.gpu.SMART_BOOST_LEVELS_KHZ) - 1
+        self.assertEqual(self.gpu.smart_epp(top, "balance_performance"), "balance_performance")
+        self.assertEqual(self.gpu.smart_epp(top, "performance"), "performance")
+
+    def test_capped_levels_keep_the_users_epp(self):
+        for level in range(len(self.gpu.SMART_BOOST_LEVELS_KHZ) - 1):
+            self.assertEqual(self.gpu.smart_epp(level, "balance_power"), "balance_power")
+            self.assertEqual(self.gpu.smart_epp(level, "power"), "power")
+
+    def test_unknown_epp_passes_through(self):
+        top = len(self.gpu.SMART_BOOST_LEVELS_KHZ) - 1
+        self.assertEqual(self.gpu.smart_epp(top, "default"), "default")
+
+    def test_driver_applies_the_smart_epp_only_while_smart_runs(self):
+        src = (self.tmp / "adjustor" / "drivers" / "gpu" / "__init__.py").read_text()
+        block = src[src.index('new_epp = conf["tdp.amd_energy.mode.manual.cpu_pref"]'):]
+        block = block[:block.index("set_epp_mode(")]
+        self.assertIn("if self.smart.last is not None:", block)
+        self.assertIn("new_epp = smart_epp(self.smart.level, new_epp)", block)
+
 
 if __name__ == "__main__":
     unittest.main()

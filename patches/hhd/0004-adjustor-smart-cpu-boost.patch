@@ -50,26 +50,37 @@ cheaper (40-49 % of a core at 4.7 GHz, down from 56 % or more), the 70 %
 bar let Smart step down to 3.0 GHz at every lull and start each heavy
 scene capped. With 45 % the game holds level 2 as before, and light
 GPU-bound titles (a 20-30 % main thread) still step down.
+
+At the top level every cap is gone, but HWP still picks the clock from
+the EPP. With the default balance_power it held saturated E-cores at
+2.8 of 3.6 GHz and the P-cores at 3.8 of 4.7 while Elden Ring was CPU
+bound (2026-11-27). That also misleads the scheduler, whose load figures
+scale with the clock: the main thread at 85 % of a slowed E-core looked
+small enough to stay there, while two always-busy threads held both
+P-cores. So level 2 raises the EPP to at least balance_performance (a
+choice further towards performance is kept), and the user's EPP returns
+with the step down to level 1.
 ---
- adjustor/drivers/gpu/__init__.py  |  27 +++-
- adjustor/drivers/gpu/settings.yml |   6 +
- adjustor/fuse/gpu.py              | 255 ++++++++++++++++++++++++++++++
- 3 files changed, 286 insertions(+), 2 deletions(-)
+ adjustor/drivers/gpu/__init__.py  |  31 ++++-
+ adjustor/drivers/gpu/settings.yml |   9 ++
+ adjustor/fuse/gpu.py              | 269 ++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 307 insertions(+), 2 deletions(-)
 
 diff --git a/adjustor/drivers/gpu/__init__.py b/adjustor/drivers/gpu/__init__.py
-index 03b5fcb..a7c322a 100644
+index 03b5fcb..20413c5 100644
 --- a/adjustor/drivers/gpu/__init__.py
 +++ b/adjustor/drivers/gpu/__init__.py
-@@ -20,6 +20,8 @@ from adjustor.fuse.gpu import (
+@@ -20,6 +20,9 @@ from adjustor.fuse.gpu import (
      set_powersave_governor,
      can_use_nonlinear,
      set_frequency_scaling,
 +    SmartBoost,
++    smart_epp,
 +    supports_smart_boost,
  )
  
  logger = logging.getLogger(__name__)
-@@ -108,6 +110,7 @@ class GpuPlugin(HHDPlugin):
+@@ -108,6 +111,7 @@ class GpuPlugin(HHDPlugin):
          self.old_sched = "disabled"
          self.old_boost = None
          self.old_epp = None
@@ -77,7 +88,7 @@ index 03b5fcb..a7c322a 100644
          self.old_target = None
          self.old_min_freq = None
          self.old_lpmd_mode = None
-@@ -238,6 +241,10 @@ class GpuPlugin(HHDPlugin):
+@@ -238,6 +242,10 @@ class GpuPlugin(HHDPlugin):
          if self.supports_boost:
              if not self.logged_boost:
                  logger.info(f"CPU Boost toggling is supported.")
@@ -88,7 +99,7 @@ index 03b5fcb..a7c322a 100644
          else:
              if not self.logged_boost:
                  logger.warning(f"CPU Boost toggling is not supported.")
-@@ -404,6 +411,7 @@ class GpuPlugin(HHDPlugin):
+@@ -404,6 +412,7 @@ class GpuPlugin(HHDPlugin):
                  except Exception as e:
                      logger.error(f"Failed to set energy mode:\n{e}")
  
@@ -96,7 +107,7 @@ index 03b5fcb..a7c322a 100644
              # Unless it is set manually, use the default scheduler.
              self.close_sched()
              self.old_sched = None
-@@ -413,11 +421,12 @@ class GpuPlugin(HHDPlugin):
+@@ -413,11 +422,12 @@ class GpuPlugin(HHDPlugin):
          else:
              self.old_target = None
              if self.supports_boost:
@@ -111,7 +122,7 @@ index 03b5fcb..a7c322a 100644
                          set_frequency_scaling(
                              nonlinear=self.supports_nonlinear
                              and conf.get(
-@@ -425,8 +434,22 @@ class GpuPlugin(HHDPlugin):
+@@ -425,11 +435,28 @@ class GpuPlugin(HHDPlugin):
                              )
                              == "nonlinear"
                          )
@@ -134,11 +145,17 @@ index 03b5fcb..a7c322a 100644
  
              if self.supports_epp:
                  new_epp = conf["tdp.amd_energy.mode.manual.cpu_pref"].to(str)
++                if self.smart.last is not None:
++                    # Smart's top level asks for more than a power-leaning EPP
++                    new_epp = smart_epp(self.smart.level, new_epp)
+                 if new_epp != self.old_epp or queue:
+                     self.old_epp = new_epp
+                     try:
 diff --git a/adjustor/drivers/gpu/settings.yml b/adjustor/drivers/gpu/settings.yml
-index 4c6f5a0..5563092 100644
+index 4c6f5a0..2645574 100644
 --- a/adjustor/drivers/gpu/settings.yml
 +++ b/adjustor/drivers/gpu/settings.yml
-@@ -60,8 +60,14 @@ enabled:
+@@ -60,8 +60,17 @@ enabled:
                  Enables or disables the CPU boost frequencies.
                  Disabling lowers total consumption by 2W with 
                  minimal performance impact.
@@ -147,6 +164,9 @@ index 4c6f5a0..5563092 100644
 +                headroom, so the GPU keeps its share of the power.
 +                When a core saturates the caps rise step by step,
 +                up to none at all, so CPU-bound games are not held back.
++                With no caps left it also raises CPU Power (EPP)
++                to at least High; your choice returns once the
++                load drops.
                options:
                  disabled: Disabled
 +                smart: Smart
@@ -154,10 +174,10 @@ index 4c6f5a0..5563092 100644
              lpmd:
                type: multiple
 diff --git a/adjustor/fuse/gpu.py b/adjustor/fuse/gpu.py
-index d8b736a..ed8da9e 100644
+index d8b736a..ee44cdb 100644
 --- a/adjustor/fuse/gpu.py
 +++ b/adjustor/fuse/gpu.py
-@@ -39,6 +39,39 @@ CPU_FREQ_DRIVER_MAX_FN = "cpufreq/cpuinfo_max_freq"
+@@ -39,6 +39,45 @@ CPU_FREQ_DRIVER_MAX_FN = "cpufreq/cpuinfo_max_freq"
  CPU_FREQ_NONLINEAR_MIN_FN = "cpufreq/amd_pstate_lowest_nonlinear_freq"
  CPU_FREQ_MAX_FN = "cpufreq/scaling_max_freq"
  CPU_FREQ_MIN_FN = "cpufreq/scaling_min_freq"
@@ -194,10 +214,16 @@ index d8b736a..ed8da9e 100644
 +# thread at 95 % of a core across cpu0/1/4 left every core below 70 %, and the P-cores at 3.8 GHz).
 +# Only processes above SMART_HOT_PROC % of a core have their threads read, to keep the scan cheap.
 +SMART_HOT_PROC = 50.0
++# The top level lifts every cap, but HWP still picks the clock from the EPP: at balance_power it held
++# saturated E-cores at 2.8 of 3.6 GHz and the P-cores at 3.8 of 4.7 (Elden Ring, 2026-11-27). The
++# scheduler's load figures scale with the clock, so the main thread at 85 % of a slowed E-core looked
++# small enough to stay there while two always-busy threads held the P-cores. The top level therefore
++# asks for at least balance_performance; the user's EPP returns with the step down.
++SMART_TOP_EPP = "balance_performance"
  
  EPP_MODES = ("performance", "balance_performance", "balance_power", "power")
  EppStatus = Literal["performance", "balance_performance", "balance_power", "power"]
-@@ -328,6 +361,228 @@ def set_cpu_boost(enable: bool):
+@@ -328,6 +367,236 @@ def set_cpu_boost(enable: bool):
          set_per_cpu(BOOST_FN, "1" if enable else "0")
  
  
@@ -344,6 +370,14 @@ index d8b736a..ed8da9e 100644
 +            return level - 1, 0
 +        return level, down_streak
 +    return level, 0
++
++
++def smart_epp(level: int, epp: str) -> str:
++    """The EPP for a Smart level: the user's, except at the top level, where it is at least
++    SMART_TOP_EPP (a choice that leans further towards performance is kept)."""
++    if level < len(SMART_BOOST_LEVELS_KHZ) - 1 or epp not in EPP_MODES:
++        return epp
++    return min(epp, SMART_TOP_EPP, key=EPP_MODES.index)
 +
 +
 +class SmartBoost:
