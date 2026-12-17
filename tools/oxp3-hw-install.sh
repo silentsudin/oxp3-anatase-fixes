@@ -622,7 +622,7 @@ comp_leds_install() {
 comp_sleep_install() {
     local x
     say "suspend/resume (wake-source policy + suspend log + s2idle low-power policy)"
-    for x in oxp3-sleep-wakeup oxp3-sleep-log; do
+    for x in oxp3-sleep-wakeup oxp3-sleep-log oxp3-suspend-guard; do
         install_file 0755 "$repo/files/$x" "$(p "/usr/local/libexec/$x")"
     done
     install_file 0755 "$repo/tools/oxp3_lowpower.py" \
@@ -634,6 +634,9 @@ comp_sleep_install() {
     done
     install_file 0644 "$repo/files/99-oxp3-sleep-wakeup.rules" \
         "$(p /etc/udev/rules.d/99-oxp3-sleep-wakeup.rules)"
+    # power off before the battery is flat: that would wipe the enrolled MOK
+    install_file 0644 "$repo/files/oxp3-suspend-guard.conf" \
+        "$(p /etc/systemd/system/systemd-suspend.service.d/50-oxp3-guard.conf)"
     maybe_install_trigger_policy
     if [[ -n $PREFIX ]]; then
         skip_prefixed "systemctl/udevadm for the sleep units"
@@ -1157,7 +1160,8 @@ comp_sleep_uninstall() {
              oxp3-sleep-lowpower-post.service; do
         run rm -f "$(p "/etc/systemd/system/$x")"
     done
-    for x in oxp3-sleep-wakeup oxp3-sleep-log oxp3-lowpower; do
+    run rm -f "$(p /etc/systemd/system/systemd-suspend.service.d/50-oxp3-guard.conf)"
+    for x in oxp3-sleep-wakeup oxp3-sleep-log oxp3-suspend-guard oxp3-lowpower; do
         run rm -f "$(p "/usr/local/libexec/$x")"
     done
     run rm -f "$(p /etc/udev/rules.d/99-oxp3-sleep-wakeup.rules)"

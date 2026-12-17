@@ -1504,6 +1504,20 @@ install_rapl_power() {
     remove_rapl_udev_rules
 }
 
+# A flat battery wipes the enrolled MOK: without this the next boot has no GPU driver, because
+# our refused modules shadow the stock ones (docs/hw/flat-battery.md).
+install_kmod_fallback() {
+    sudo install -D -m 0755 "$here/files/oxp3-kmod-fallback" /usr/local/libexec/oxp3-kmod-fallback
+    sudo install -m 0644 "$here/files/oxp3-kmod-fallback.service" /etc/systemd/system/oxp3-kmod-fallback.service
+    sudo systemctl daemon-reload
+    sudo systemctl enable oxp3-kmod-fallback.service >/dev/null
+}
+
+remove_kmod_fallback() {
+    sudo systemctl disable oxp3-kmod-fallback.service 2>/dev/null || true
+    sudo rm -f /etc/systemd/system/oxp3-kmod-fallback.service /usr/local/libexec/oxp3-kmod-fallback
+}
+
 # Earlier versions opened the counters to all users with a udev rule: remove it and make
 # the counters root-only again right away (they are re-created root-only at boot anyway).
 remove_rapl_udev_rules() {

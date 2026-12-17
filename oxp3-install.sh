@@ -112,6 +112,8 @@ show_status() {
     info "oxp3-firmware in booted deployment: $(has_firmware && echo yes || echo NO)"
     info "staged deployment: $(staged_deployment)"
     info "Secure Boot: $(secure_boot && echo enabled || echo disabled); MOK enrolled: $(mok_enrolled && echo yes || echo no)"
+    [[ -s /run/oxp3-kmod-fallback ]] &&
+        info "key not enrolled: running Anatase's drivers for $(paste -sd' ' /run/oxp3-kmod-fallback); run ./oxp3-install.sh to queue it again"
     info "build artifacts: $(have_artifacts && echo present || echo missing) ($out)"
     info "Steam library: $(steam_present && echo present || echo missing)"
     local fgl g

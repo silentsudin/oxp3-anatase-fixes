@@ -62,6 +62,7 @@ command that reverses it; `restore` means `tools/oxp3-rollback.sh restore`.
 | 30 | shim inside Proton prefixes | `<prefix>/drive_c/windows/system32/driverstore/.../igdext64.dll` | `tools/oxp3-flatpak-xmx.sh remove` (it keeps `.stock` copies) |
 | 31 | Steam Flatpak overrides | `~/.local/share/flatpak/overrides/org.anatase.Steam` | remove by hand; XMX env is per-game now |
 | 32 | MOK signing key + enrolment | `$MOK_DIR` (outside the repo), firmware MokList | keep the key; removing an enrolled MOK needs `mokutil` + MokManager in the firmware |
+| 33 | flat-battery protection | `/usr/local/libexec/oxp3-kmod-fallback`, `/etc/systemd/system/oxp3-kmod-fallback.service`; `/usr/local/libexec/oxp3-suspend-guard`, `/etc/systemd/system/systemd-suspend.service.d/50-oxp3-guard.conf` | `./oxp3-fixes.sh uninstall`; `sudo tools/oxp3-hw-install.sh --uninstall --sleep` |
 | 34 | **hhd volume plugin (supported path)** | `/usr/local/lib/python3.15/site-packages/oxp3_hhd_voltap/` and `oxp3_hhd_voltap-0.1.0.dist-info/` | `sudo tools/hhd-oxp3-voltap/install.sh uninstall` removes exactly those two directories, then `sudo systemctl restart hhd` unloads the code |
 | 35 | runtime/EC state | RAPL PL1/PL2/PL4 (sysfs + MSR), `charge_control_end_threshold`, `charge_behaviour`, `platform_profile`, fan `pwm_enable`, wakeup sysfs, `udevadm trigger`, `systemd-hwdb update`, `systemctl restart` of hhd/bluetooth/rapl-power/logind/pipewire/wireplumber, default PipeWire sink | see §4; the uninstaller now undoes the power state first |
 

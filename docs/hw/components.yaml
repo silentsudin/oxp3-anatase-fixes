@@ -463,6 +463,8 @@ components:
       - files/oxp3-sleep-wakeup.service
       - files/oxp3-sleep-pre.service
       - files/oxp3-sleep-log.service
+      - files/oxp3-suspend-guard
+      - files/oxp3-suspend-guard.conf
       - files/oxp3-lowpower.service
       - files/oxp3-sleep-lowpower-pre.service
       - files/oxp3-sleep-lowpower-post.service

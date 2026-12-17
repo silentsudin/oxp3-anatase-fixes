@@ -1,0 +1,60 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# oxp3-suspend-guard: never let a sleeping device run its battery completely flat.
+#
+# Runs in place of "systemd-sleep suspend" (drop-in for systemd-suspend.service). A flat
+# battery resets the firmware variables, including the enrolled MOK (docs/hw/flat-battery.md).
+# hhd arms the ACPI battery alarm at 5 % for this, but the machine slept straight through it
+# twice (2026-12-06 and 2026-12-12), and hibernation is blocked by Secure Boot lockdown. So:
+# wake on the RTC, look at the battery, and either power off cleanly or go back to sleep.
+#
+# Wakes are kept rare (repeated RTC cycles have hung this firmware): sleep drains 0.6-0.9 %/h
+# here, the interval assumes 1.5 %/h. From 80 % the first check is after 48 h.
+set -u
+
+SLEEP=${OXP3_SYSTEMD_SLEEP:-/usr/lib/systemd/systemd-sleep}
+RTC=${OXP3_RTC:-/sys/class/rtc/rtc0}
+PS=${OXP3_POWER_SUPPLY:-/sys/class/power_supply}
+SETTLE=${OXP3_SETTLE:-2}
+OFF_AT=8             # percent: power off at or below this
+SECS_PER_PERCENT=2400 # 1.5 %/h
+MIN_SLEEP=3600
+
+read_one() { local v=""; read -r v < "$1" 2>/dev/null; printf '%s' "$v"; }
+is_num() { [[ $1 =~ ^[0-9]+$ ]]; }
+plain() { exec "$SLEEP" suspend; }
+
+[[ -w $RTC/wakealarm && -r $PS/BAT0/capacity ]] || plain
+# somebody else's alarm (rtcwake, the sleep tests): leave it alone
+[[ -z $(read_one "$RTC/wakealarm") ]] || plain
+
+while :; do
+    cap=$(read_one "$PS/BAT0/capacity")
+    is_num "$cap" || plain
+    secs=$(( (cap - OFF_AT) * SECS_PER_PERCENT ))
+    (( secs >= MIN_SLEEP )) || secs=$MIN_SLEEP
+    now=$(read_one "$RTC/since_epoch")
+    is_num "$now" || plain
+    deadline=$(( now + secs ))
+    { echo "$deadline" > "$RTC/wakealarm"; } 2>/dev/null || plain
+    echo "battery $cap %, next check in $(( secs / 3600 )) h"
+
+    "$SLEEP" suspend
+    rc=$?
+    now=$(read_one "$RTC/since_epoch")
+    { echo 0 > "$RTC/wakealarm"; } 2>/dev/null
+    (( rc == 0 )) || exit "$rc"
+    # woken by the user or anything else before our alarm: a normal resume
+    is_num "$now" && (( now >= deadline )) || exit 0
+
+    sleep "$SETTLE"     # let the EC report fresh battery values
+    cap=$(read_one "$PS/BAT0/capacity")
+    is_num "$cap" || exit 0
+    if (( cap <= OFF_AT )) && [[ $(read_one "$PS/BAT0/status") == Discharging &&
+                                 $(read_one "$PS/ADP1/online") != 1 ]]; then
+        echo "battery $cap % while asleep: powering off so the firmware keeps its settings"
+        systemctl --no-block poweroff
+        exit 0
+    fi
+    echo "checked the battery ($cap %), going back to sleep"
+done

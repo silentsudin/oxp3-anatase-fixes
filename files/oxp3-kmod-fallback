@@ -1,0 +1,52 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# oxp3-kmod-fallback: boot with Anatase's own drivers when the firmware has lost our key.
+#
+# A completely flat battery resets this machine's firmware variables (seen 2026-12-12 and
+# 2026-12-17: the RTC restarts at 2025-01-01 and every enrolled MOK is gone). Anatase still
+# boots, because its key is built into its shim, but our modules in updates/ are then refused,
+# and depmod lets them shadow the stock ones. The result was no GPU driver, Wi-Fi or Bluetooth
+# until somebody enrolled the key with a keyboard.
+#
+# The stock modules are still on disk, signed by the key built into the kernel. Load those by
+# path, which also applies modprobe.d and kernel command line options. Nothing is changed on
+# disk: once the key is enrolled again our modules load and this does nothing.
+set -u
+
+MODDIR=${OXP3_MODDIR:-/usr/lib/modules/$(uname -r)}
+SYSMOD=${OXP3_SYSMOD:-/sys/module}
+MARK=${OXP3_FALLBACK_MARK:-/run/oxp3-kmod-fallback}
+
+# In dependency order: a dependency that is already loaded is not looked up again, so the
+# stock iwlwifi/btintel must be in before the modules that need them.
+MODULES=(
+    drivers/gpu/drm/xe/xe
+    drivers/net/wireless/intel/iwlwifi/iwlwifi
+    drivers/net/wireless/intel/iwlwifi/mld/iwlmld
+    drivers/bluetooth/btintel
+    drivers/bluetooth/btintel_pcie
+)
+
+rm -f "$MARK"
+failed=0
+for rel in "${MODULES[@]}"; do
+    name=${rel##*/}
+    stock=$MODDIR/kernel/$rel.ko.xz
+    [[ -e $MODDIR/updates/$rel.ko.xz && -e $stock ]] || continue
+    [[ -e $SYSMOD/$name ]] && continue
+    err=$(LC_ALL=C modprobe "$name" 2>&1) && continue
+    if [[ $err != *"Key was rejected"* && $err != *"Required key not available"* ]]; then
+        # some other problem: the stock module is not the answer to it
+        echo "$name: $err"
+        continue
+    fi
+    if err=$(LC_ALL=C modprobe "$stock" 2>&1); then
+        echo "$name: our build was refused (key not enrolled), loaded Anatase's"
+        echo "$name" >> "$MARK"
+    else
+        echo "$name: our build was refused and Anatase's did not load: $err"
+        failed=1
+    fi
+done
+[[ -e $MARK ]] && echo "running on stock drivers; ./oxp3-install.sh queues the key again"
+exit "$failed"

@@ -289,6 +289,7 @@ backed up and restored by `tools/oxp3-rollback.sh restore`. Details: [docs/ROLLB
 | Symptom | What to do |
 |---|---|
 | Script stops at the MOK screen | Enrol the key, reboot, run the script again |
+| Key has to be enrolled again after the battery ran flat | The BIOS forgets it. The device still boots, on Anatase's own drivers; run `./oxp3-install.sh` and enrol again to get ours back ([details](docs/hw/flat-battery.md)) |
 | First game is slow / CPU pinned | Shader-cache warm-up; wait once, then relaunch |
 | HDR is black or washed out | Re-enter Gamemode; verify `gfx.gamescope` and the HDR override in `tools/oxp3-verify.sh` |
 | XeSS looks like DP4a | Check `gfx.xmx.*` in verify, `XESS=latest %command%` for old XeSS SDKs, and that Steam was restarted |

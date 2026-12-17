@@ -8,7 +8,13 @@ set -u
 log() { echo "oxp3-bt-reload: $*"; }
 modprobe -r btintel_pcie btintel 2>/dev/null
 sleep 1
-if ! modprobe btintel_pcie; then
+# Key not enrolled (oxp3-kmod-fallback ran): our builds are refused, reload Anatase's by path.
+load() { modprobe btintel_pcie; }
+if grep -qx btintel_pcie /run/oxp3-kmod-fallback 2>/dev/null; then
+    stock=/usr/lib/modules/$(uname -r)/kernel/drivers/bluetooth
+    load() { modprobe "$stock/btintel.ko.xz" && modprobe "$stock/btintel_pcie.ko.xz"; }
+fi
+if ! load; then
     log "modprobe btintel_pcie failed"; exit 1
 fi
 for _ in $(seq 1 20); do

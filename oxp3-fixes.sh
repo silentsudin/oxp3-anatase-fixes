@@ -718,6 +718,7 @@ do_install() {
 
     say "power readings service (sudo)"
     install_rapl_power
+    install_kmod_fallback
     if (( !SKIP_EXTRAS )); then
         say "OneXPlayer 3 services (sudo)"
         install_extras
@@ -893,6 +894,7 @@ do_uninstall() {
     fi
     sudo systemctl disable --now rapl-power.service 2>/dev/null || true
     sudo rm -f /etc/systemd/system/rapl-power.service /usr/local/libexec/rapl-power
+    remove_kmod_fallback
     sudo systemctl daemon-reload
     remove_rapl_udev_rules
     # the boot-time Mesa restore is ours: disabling it and dropping the recorded version makes
