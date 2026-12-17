@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: MIT
 # oxp3-scx-profile.sh - switch the gaming sched_ext profile on the OneXPlayer 3.
 #
-#   sudo tools/oxp3-scx-profile.sh gaming     # scx_cosmos -c 0 -p 0            (current default)
+#   sudo tools/oxp3-scx-profile.sh gaming     # scx_cosmos -c 0 -p 0
 #   sudo tools/oxp3-scx-profile.sh lowlat     # + -m performance --primary-overload-us 1000
 #   sudo tools/oxp3-scx-profile.sh lowlat-fast# + -P (prefer higher-ranked idle cores)
-#   sudo tools/oxp3-scx-profile.sh lavd       # scx_lavd autopilot (EMAS, per-core-type domains)
+#   sudo tools/oxp3-scx-profile.sh hybrid     # restore the installed hybrid default
+#   sudo tools/oxp3-scx-profile.sh lavd       # stock scx_lavd autopilot
 #   sudo tools/oxp3-scx-profile.sh lavd-nc    # scx_lavd --balanced --no-core-compaction
 #   sudo tools/oxp3-scx-profile.sh eevdf      # stop/disable sched_ext, use kernel EEVDF
 #   sudo tools/oxp3-scx-profile.sh status
@@ -16,7 +17,8 @@
 # (CPU-bound recomp/Unity ports, Elden Ring); keep gaming for GPU-bound titles.
 #
 # Writes a drop-in for oxp3-gaming-sched.service and restarts it.  Revert with
-# `gaming`; the kernel falls back to EEVDF if scx_cosmos fails to load.
+# `hybrid` (or run the installer, which removes the drop-in); the kernel falls back to EEVDF
+# if the scheduler fails to load.
 set -euo pipefail
 dropin=/etc/systemd/system/oxp3-gaming-sched.service.d/50-profile.conf
 unit=oxp3-gaming-sched.service
@@ -30,6 +32,14 @@ shift || true
 dry=0
 [ "${1:-}" = "--dry-run" ] && dry=1
 case $mode in
+hybrid)
+    if [ "$dry" = 1 ]; then say "dry-run: remove $dropin, enable and restart $unit"; exit 0; fi
+    rm -f -- "$dropin"
+    systemctl daemon-reload
+    systemctl enable "$unit"
+    systemctl restart "$unit"
+    exit 0
+    ;;
 gaming)
     exec_line="/usr/bin/scx_cosmos -c 0 -p 0"
     ;;
@@ -59,7 +69,7 @@ status)
     say "drop-in"; cat "$dropin" 2>/dev/null || echo "(none)"
     exit 0
     ;;
-*) die "unknown mode '$mode' (gaming|lowlat|lowlat-fast|lavd|lavd-nc|eevdf|status)" ;;
+*) die "unknown mode '$mode' (hybrid|gaming|lowlat|lowlat-fast|lavd|lavd-nc|eevdf|status)" ;;
 esac
 
 if [ "$dry" = 1 ]; then

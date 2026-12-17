@@ -29,8 +29,8 @@
 #                              --stock-dmc (keep Anatase's display DMC firmware)
 #                              --skip-hw (leave the hardware fixes - home button/LEDs, power units -
 #                                         from tools/oxp3-hw-install.sh alone)
-#                              --skip-sched (leave the CPU scheduler as it is; the install uses the
-#                              kernel's EEVDF and retires scx_cosmos)
+#                              --skip-sched (leave the CPU scheduler as it is; the install loads
+#                              the OXP3 hybrid, with stock LAVD and kernel EEVDF fallbacks)
 #                              --skip-flatpak-gl (Flathub apps keep Flathub's Mesa instead of the
 #                                                 org.freedesktop.Platform.GL.oxp3 extension)
 # Environment: OXP3_MOK_DIR (default ~/.local/share/oxp3-fixes/mok, needs MOK.key + MOK.der)
@@ -757,8 +757,8 @@ do_install() {
     fi
 
     if (( !SKIP_SCHED )); then
-        say "CPU scheduler: the kernel's EEVDF (sudo)"
-        use_kernel_scheduler
+        say "CPU scheduler: OXP3 hybrid (sudo)"
+        install_gaming_scheduler
     fi
 
     if (( !SKIP_CPUTOP )); then
@@ -918,6 +918,7 @@ do_uninstall() {
     sudo rm -f /var/lib/oxp3-fixes/mesa.version /var/lib/oxp3-fixes/mesa-flatpak.list
     sudo systemctl daemon-reload 2>/dev/null || true
     remove_cpu_topology
+    remove_gaming_scheduler
     uninstall_extras
     if [[ -x $here/tools/oxp3-hw-install.sh ]]; then
         sudo "$here/tools/oxp3-hw-install.sh" --uninstall --leds --power ||

@@ -254,36 +254,37 @@ components:
       evidence: "docs/state/oxp3-status-2026-11-09.json rapl indicator ok (docs/QA.md rows 29 and 33)"
 
   - id: sched-ext
-    title: CPU scheduler (EEVDF; scx_cosmos retired)
-    state: not-a-gap
+    title: OXP3 hybrid CPU scheduler
+    state: working
     group: driver-stack
     headline: true
-    summary: "scx_cosmos is retired: on kernel 7.3.4 only the kernel's own EEVDF keeps the thread that limits the frame rate on a P-core (GravityMark D3D11 640x360 with the main thread at 98 % of one core: EEVDF 96.4 fps / 1 % low 51.7, cosmos 94.7 / 49.8, the other sched_ext schedulers 0.2-22 % worse; tools/sched-bench.py, docs/cpu-sched-results.csv)."
+    summary: "With two spinners the frame pipeline averaged 103.70 FPS at 11.15 W. Stock LAVD averaged 91.75 FPS at 10.15 W and EEVDF averaged 85.22 FPS at 13.05 W."
     implementation:
       - files/oxp3-gaming-sched.service
-      - oxp3-fixes-fast.sh
-      - tools/cpu-sched-test.sh
-      - docs/cpu-sched-results.csv
-    doc: docs/cpu-sched.md
+      - files/oxp3-gaming-sched
+      - tools/build-scx-hybrid.sh
+      - patches/experimental/0400-scx-lavd-hybrid-placement.patch
+      - tools/oxp3-hw-install.sh
+    doc: docs/PERFORMANCE-CPU-PLACEMENT.md
     root_required: "yes"
     install:
-      summary: "nothing to install: the installer disables any left-over scx unit and the kernel's EEVDF runs; tools/oxp3-scx-profile.sh switches a scheduler by hand"
+      summary: "Builds pinned scx v1.1.4 with the OXP3 placement patch and enables the hybrid at boot. Stock LAVD is the fallback when the hybrid is unavailable or fails to start."
       entrypoint: "./oxp3-install.sh"
     verify:
       - id: sched.state
         expect: "sched_ext state is enabled"
       - id: sched.scx
-        expect: "scx_cosmos is the running scheduler"
+        expect: "the active kernel ops name starts with oxp3_hybrid"
       - id: sched.unit
         expect: "oxp3-gaming-sched.service is installed and active"
     dependencies:
       - kernel-modules
     caveats:
-      - "not installed at all when scx_cosmos is absent; the slow installer does not install it"
-      - "EEVDF is restored automatically if the scheduler unloads"
+      - "Hybrid placement requires Intel's cpu_core and cpu_atom PMUs."
+      - "The kernel uses EEVDF when no sched_ext scheduler loads."
     last_validated:
-      date: 2026-11-09
-      evidence: "docs/cpu-sched-results.csv round-3 measurements; docs/state/oxp3-status-2026-11-09.json shows the unit not installed (warn)"
+      date: 2026-11-27
+      evidence: "Mirrored frame-pipeline comparisons with one and two spinners; see docs/PERFORMANCE-CPU-PLACEMENT.md."
 
   # -------------------------------------------------------------------------
   # Hardware components (state matrix + install/verify matrix)

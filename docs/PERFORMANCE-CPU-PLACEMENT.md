@@ -169,3 +169,128 @@ scheduler's energy-model placement in powersave/balanced mode.
 5. **Kernel/HFI future work**: track the LPC 2026 HFI→sched_ext work; a mainline HFI
    scheduler plugin would be the real ITD equivalent.  No supported patch exists for
    kernel 7.3.4 today.
+
+## Elden Ring on two P-cores: scx_lavd is installed (2026-11-27)
+
+Three Game Mode sessions recorded once a second (busy threads with their core, clocks, power):
+
+- From about 45 s into gameplay, an unnamed `wine64` thread spins at 91-95 % of a core for the rest
+  of the session. A profile puts 99.96 % of its time in a ~2.5 KB loop of a native library that was
+  loaded from memory (memfd, GUID name, file deleted), the way Easy Anti-Cheat's module loads.
+- With a cold shader cache `EzWorkPool_HIGH` compiles pipelines at 96 % on top of that.
+- Under the kernel's EEVDF those two threads held both P-cores, and the main thread, the one that
+  limits the frame rate, ran on E-cores at 83-88 % busy for the whole session: no collapse, but
+  the 30s instead of the high 40s-50s.
+- Smart CPU boost was at level 2 (no caps) throughout, yet the cores ran 3.8 / 2.8 GHz, not
+  4.7 / 3.6: HWP with EPP `balance_power`. That also keeps the main thread's frequency-scaled load
+  figure small enough to "fit" an E-core, so the kernel never moved it.
+
+Windows avoids this with Thread Director, which recognises spin loops and moves them off the
+P-cores; Linux does not consume Thread Director hints.
+
+`tools/sched-bench.py --only eevdf,lavd --spinners 2` reproduces the case: GravityMark D3D11
+640x360 (frame thread at 98 % of a core) plus two always-busy loops, mirrored order.
+
+| scheduler | fps | 1% low | frame thread on P | package |
+|---|---|---|---|---|
+| EEVDF | 79.3 (78.8, 79.8) | 35.6 | 0 % | 36.0 W |
+| scx_lavd (autopilot) | 95.3 (95.8, 94.7) | 48.9 | 13 % | 31.2 W |
+
+Without spinners LAVD trails EEVDF by 1.7 % (2026-11-24); with them it is 20 % ahead at 5 W less.
+Note that LAVD did not keep the frame thread on a P-core either (13 %): its gain is in how it shares
+cores with the spinners, not in P-core placement.
+
+### Follow-up: LAVD left the P-cores idle (2026-11-27, 11:09 session)
+
+Elden Ring under LAVD was much smoother, but GPU use stayed low: the main thread ran on E-cores at
+~80 % busy (one sample of 72 on a P-core), GXWorker and the anti-cheat thread on E-cores too, and
+both P-cores idled down to 400 MHz. Package 22 W, GPU 5-7 W: not power-limited. Autopilot packs a
+light total load (3-4 busy threads of 14 cores) onto few cores, and its energy model puts E-cores
+first in that order.
+
+`--cpu-pref-order 0-1,2-9,10-13` (P first, then E, then LP E) was tried. The bench cannot judge
+it, because GravityMark's frame rate hardly depends on the core its frame thread uses:
+
+| run | scheduler | fps | 1% low | frame thread on P | package |
+|---|---|---|---|---|---|
+| 2 spinners | lavd | 95.1 | 51.9 | 14 % | 32.0 W |
+| 2 spinners | lavd-pfirst | 95.4 | 52.0 | 8 % | 32.5 W |
+| alone | eevdf | 97.9 | 52.5 | 99 % | 31.0 W |
+| alone | lavd-pfirst | 96.9 | 51.6 | 17 % | 27.0 W |
+
+In Elden Ring (11:49 session) it changed nothing: the main thread ran on E-cores in 95 % of the
+samples, the anti-cheat thread too, and both P-cores idled. LAVD keeps a task inside its core type's
+domain until that domain has no idle CPU (`--xmig-min-gain-us`), and with 8 E-cores and 3 busy
+threads that never happens. The option was dropped from the unit.
+
+The same session stuttered from about 69 s to 88 s. There the main thread fell from ~80 % to
+44-70 % busy and GXWorker to 16-65 %, `vkd3d_queue` (vkd3d-proton's submission thread) rose to
+12-65 %, cores sat idle, and GPU power went up (8-10 W against 6 W). Busy time alone cannot say
+whether the threads were waiting for a CPU, so the recorder now also logs each busy thread's
+run-queue wait (schedstat).
+Games rarely have one hot thread and nothing else, so the installers now load scx_lavd through
+`oxp3-gaming-sched.service` (EEVDF stays where scx_lavd or sched_ext is missing), and Smart CPU
+boost raises EPP to at least `balance_performance` while it is at level 2 (patches/hhd/0004).
+
+### Run-queue wait is not the problem; LAVD's domain stickiness is (11:56 session)
+
+With per-thread schedstat logged every second, every busy Elden Ring thread spent 0.0-0.2 % of its
+time runnable but queued, for the whole session. The scheduler does not make the game wait for a
+CPU. The steady state is a pipeline bound by thread speed: main thread ~80 % busy on E-cores (95 %
+of samples), GXWorker ~72 %, GPU ~6 W at 1.3-1.5 GHz of 2.3, both P-cores mostly idle.
+
+Why LAVD keeps the main thread on E-cores (scx v1.1.4 and current main, `idle.bpf.c`):
+`find_sticky_cpu_and_cpdom()` considers only the previous CPU and the waker CPU. A task rated
+performance-critical (`is_perf_cri()`) whose previous and waker CPUs are little cores gets a little
+"sticky" domain, and it leaves it only through `migrate_to_neighbor()`, which runs when that domain
+is overloaded with no idle CPU. Eight E-cores and three busy game threads never get there.
+
+A first patch (a performance-critical task on a little domain takes an idle big core) changed
+nothing: on the game-shaped workload `tools/sched-pipeline.c` it ran 74.9 / 69.7 fps against stock
+LAVD's 73.0 / 69.6 (1 / 2 spinners), main thread on a P-core 3-8 % of the time. LAVD's own
+performance-criticality rating does not pick out the frame threads.
+
+### The workload and the hybrid (2026-11-27)
+
+`tools/sched-pipeline.c` (main + render thread handing frames to each other with fixed work, a
+sleep for GPU time, N spinners) reproduces Elden Ring: LAVD keeps the main thread on E-cores; EEVDF
+is bimodal - with one spinner one run put it on E-cores (56 fps), the mirrored run on P-cores 100 %
+of the time (74 fps, 1 % low 62.8 against LAVD's ~35); with two spinners it lost both (0 % on P).
+LAVD ran the same frame rate at 8-10 W against EEVDF's 12-14 W.
+
+`patches/experimental/0400-scx-lavd-hybrid-placement.patch` builds against scx v1.1.4
+(`e7b3a21`). It reads Intel's `cpu_core` and `cpu_atom` PMU lists for hybrid placement.
+A recently sleeping thread with a wait rate of at least 20 Hz and estimated duty of at least
+35% can claim an idle P-core. A thread that has been runnable for at least 100 ms and has
+executed for at least 90% of that interval can claim an idle E-core. When such a thread
+occupies a P-core, tick and dispatch check for an idle E-core within its affinity before
+ending or withholding its slice. The scheduler registers as `oxp3_hybrid`.
+
+The revised pipeline uses private work buffers and per-thread perf task-clock counters.
+The P percentages measure CPU time for main, render, and each spinner during the measured
+window. Regenerate all baselines with this workload and compare like spinner counts.
+The November 27 runs with the revised pipeline produced these two-run means.
+
+| Spinners | Scheduler | FPS | 1% low | Package W | Main P% | Render P% | Spinner P% |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | EEVDF | 85.37 | 80.53 | 10.93 | 99.41 | 0.00 | 100.00 |
+| 1 | Stock LAVD | 89.81 | 83.83 | 8.60 | 17.04 | 21.21 | 29.27 |
+| 1 | OXP3 hybrid | 103.78 | 88.91 | 10.30 | 94.74 | 98.92 | 0.01 |
+| 2 | EEVDF | 85.22 | 83.28 | 13.05 | 0.00 | 0.00 | 100.00, 100.00 |
+| 2 | Stock LAVD | 91.75 | 83.58 | 10.15 | 12.40 | 31.16 | 23.21, 18.42 |
+| 2 | OXP3 hybrid | 103.70 | 87.94 | 11.15 | 94.12 | 98.87 | 0.01, 0.01 |
+
+`./oxp3-install.sh` builds the hybrid in its Fedora container, installs the binary in
+`/usr/local/libexec`, and enables `oxp3-gaming-sched.service`. The hardware-only path
+(`sudo tools/oxp3-hw-install.sh --sched`) installs the cached build or reuses the installed
+binary. The service tries stock LAVD if the hybrid is missing or exits with an error.
+Check `cat /sys/kernel/sched_ext/root/ops` for `oxp3_hybrid` with its version suffix.
+Use `sudo tools/oxp3-scx-profile.sh lavd` for stock LAVD and `sudo tools/oxp3-scx-profile.sh hybrid`
+to restore the default.
+
+To repeat the comparison after installation:
+
+```bash
+sudo tools/sched-bench.py --workload pipeline --only eevdf,lavd,hybrid --spinners 1 &&
+sudo tools/sched-bench.py --workload pipeline --only eevdf,lavd,hybrid --spinners 2
+```

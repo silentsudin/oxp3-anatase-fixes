@@ -4,7 +4,7 @@
 #
 #   ./oxp3-install.sh            # build, stage kernel modules/firmware, or finish after reboot
 #   systemctl reboot             # only when it asks to
-#   ./oxp3-install.sh            # second run: overlay stack + hardware fixes + verification
+#   ./oxp3-install.sh            # second run: overlay stack, hybrid CPU scheduler, hardware fixes + verification
 #
 # It is idempotent and decides the phase from the live system:
 #   - booted deployment lacks kmod-oxp3/oxp3-firmware -> build + first install, then asks for a reboot;
@@ -126,6 +126,7 @@ steam_present() {
 show_status() {
     say "state"
     info "booted kernel: $(uname -r)"
+    info "CPU scheduler: $(cat /sys/kernel/sched_ext/root/ops 2>/dev/null || echo EEVDF)"
     info "kmod-oxp3 in booted deployment: $(has_kernel_stack && echo yes || echo NO)"
     info "oxp3-firmware in booted deployment: $(has_firmware && echo yes || echo NO)"
     info "staged deployment: $(staged_deployment)"
@@ -224,7 +225,7 @@ if ! has_kernel_stack || ! has_firmware; then
         die "no build artifacts in $out and --skip-build was given; run ./oxp3-fixes.sh build"
     fi
     say "first install: stage kernel modules + firmware"
-    run sudo OXP3_USER="$(id -un)" OXP3_DMC="${OXP3_DMC:-}" "$here/oxp3-fixes.sh" install || die "install failed"
+    run sudo OXP3_CACHE="$cache" OXP3_USER="$(id -un)" OXP3_DMC="${OXP3_DMC:-}" "$here/oxp3-fixes.sh" install || die "install failed"
     say "reboot required to boot the patched kernel/firmware"
     if (( MOK_NEEDED )); then
         info "in the blue MOK manager choose 'Enroll MOK' -> the oxp3 key, then continue booting"
@@ -258,7 +259,7 @@ hardware_step() {
     else
         hw_args+=(--no-harman)
     fi
-    run sudo "$here/tools/oxp3-hw-install.sh" "${hw_args[@]}" \
+    run sudo OXP3_CACHE="$cache" "$here/tools/oxp3-hw-install.sh" "${hw_args[@]}" \
         || warn "hardware installer reported a problem; see the lines above"
 }
 
@@ -295,7 +296,7 @@ elif ! have_artifacts; then
     die "no build artifacts in $out and --skip-build was given; run ./oxp3-install.sh without --skip-build"
 fi
 say "second install: overlay Mesa/gamescope/MangoHud/XMX/extras"
-run sudo OXP3_USER="$(id -un)" OXP3_DMC="${OXP3_DMC:-}" "$here/oxp3-fixes.sh" install || die "install failed"
+run sudo OXP3_CACHE="$cache" OXP3_USER="$(id -un)" OXP3_DMC="${OXP3_DMC:-}" "$here/oxp3-fixes.sh" install || die "install failed"
 # A rebuilt kernel module or firmware package is staged as a new deployment by that install,
 # which then stops before the overlay step: finish after the reboot, like the first run.
 if (( ! DRY )) && [[ $(staged_deployment) == yes ]]; then

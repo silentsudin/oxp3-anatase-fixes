@@ -332,8 +332,8 @@ ITEM_SPECS = (
             {
                 "id": "audit.scheduler",
                 "phase": "install",
-                "step": "opt-in: scx_cosmos is only installed by the fast installer when present",
-                "command": "./oxp3-fixes-fast.sh install   # or: sudo tools/oxp3-hw-install.sh --all",
+                "step": "build and install the OXP3 hybrid scheduler, then check sched_ext reports oxp3_hybrid",
+                "command": "./oxp3-install.sh   # or: sudo tools/oxp3-hw-install.sh --sched",
             },
             {
                 "id": "audit.sagv",

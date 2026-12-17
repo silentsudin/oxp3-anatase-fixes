@@ -38,6 +38,7 @@ SCALARS = {
     "SKIP_MESA": "0",
     "SKIP_XESS": "0",
     "SKIP_FLATPAK_GL": "0",
+    "SKIP_SCHED": "0",
     "MESA_COMMIT": "0123456789abcdef",
     "MESA_URL": "https://example.invalid/mesa.tar.gz",
     "XESS_COMMIT": "deadbeef",

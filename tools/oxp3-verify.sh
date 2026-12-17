@@ -3202,9 +3202,9 @@ check_graphics() {
         *not-installed*|*not\ installed*|"") unit_installed=0 ;;
     esac
     if [ "$unit_installed" -eq 0 ]; then
-        record sched.state graphics "sched_ext state" SKIP "gaming scheduler not installed (opt-in)" "$us" "sudo systemctl enable --now oxp3-gaming-sched ; docs/cpu-sched.md"
-        record sched.scx graphics "scx_cosmos running" SKIP "gaming scheduler not installed (opt-in)" "" "same"
-        record sched.unit graphics "gaming scheduler unit" SKIP "not installed (opt-in)" "$us" "install oxp3-gaming-sched.service and enable it"
+        record sched.state graphics "sched_ext state" SKIP "gaming scheduler not installed (no sched_ext, or --skip-sched)" "$us" "sudo systemctl enable --now oxp3-gaming-sched ; docs/cpu-sched.md"
+        record sched.scx graphics "OXP3 hybrid running" SKIP "gaming scheduler not installed (no sched_ext, or --skip-sched)" "" "same"
+        record sched.unit graphics "gaming scheduler unit" SKIP "not installed (no sched_ext, or --skip-sched)" "$us" "install oxp3-gaming-sched.service and enable it"
     else
         local ss sv
         ss=$(ind_state sched.state) || ss=""
@@ -3218,11 +3218,11 @@ check_graphics() {
         cs=$(ind_state sched.scx_cosmos) || cs=""
         cv=$(ind_value sched.scx_cosmos) || cv=""
         if [ "$cs" = ok ]; then
-            record sched.scx graphics "scx_cosmos running" PASS "$cv" "" ""
+            record sched.scx graphics "OXP3 hybrid running" PASS "$cv" "" ""
         else
-            record sched.scx graphics "scx_cosmos running" FAIL "$cv" "" "systemctl status oxp3-gaming-sched ; docs/cpu-sched.md"
+            record sched.scx graphics "OXP3 hybrid running" FAIL "$cv" "" "systemctl status oxp3-gaming-sched ; docs/cpu-sched.md"
         fi
-        if [ "$ss" = ok ] || [ "$cs" = ok ]; then
+        if [ "$(ind_state sched.unit)" = ok ]; then
             record sched.unit graphics "gaming scheduler unit" PASS "$us" "" ""
         else
             record sched.unit graphics "gaming scheduler unit" FAIL "unit installed but inactive" "$us" "systemctl start oxp3-gaming-sched"

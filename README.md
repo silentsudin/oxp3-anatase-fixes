@@ -36,9 +36,10 @@ much faster and you normally run the script only after an Anatase update.</small
 - **The same Mesa in Flathub apps** (Horizon, Heroic, emulators on `org.freedesktop.Platform//26.08`):
   built in the Flatpak SDK as the GL driver extension `org.freedesktop.Platform.GL.oxp3`, with
   Flathub's driver kept as the fallback. Details: [docs/FLATPAK-GL.md](docs/FLATPAK-GL.md).
-- **The kernel's own EEVDF scheduler.** `scx_cosmos` is retired: it won on kernel 7.2.7, but on
-  7.3.4 only EEVDF keeps the thread that limits the frame rate on a P-core (GravityMark D3D11
-  640x360: EEVDF 96.4 fps / 1 % low 51.7, cosmos 94.7 / 49.8). Details: [docs/cpu-sched.md](docs/cpu-sched.md).
+- **OXP3 hybrid CPU scheduler.** The installer builds patched LAVD and starts it at boot.
+  In the two-spinner frame pipeline, the main and render threads spent 94% and 99% of their
+  CPU time on P-cores. The hybrid averaged 103.70 FPS at 11.15 W, compared with stock LAVD's
+  91.75 FPS at 10.15 W. [Placement and benchmark results](docs/PERFORMANCE-CPU-PLACEMENT.md).
 - GravityMark 1.89, native Vulkan, **1280×720**, gamescope headless, measured 2026-11-26 (warm
   shader cache, A B B A): **278 fps raster**, against 290.4 on Windows (−4 %, and the Linux figure
   still pays for gamescope compositing every frame). Ray tracing gains **+12.7 %** from the TLAS
@@ -309,7 +310,7 @@ backed up and restored by `tools/oxp3-rollback.sh restore`. Details: [docs/ROLLB
 | Kernel modules | working | xe (VBT VS/PE-O backport, resume out-of-memory fix, IBC v3 on PTL, eDP HDR switches, PCON VRR, no buffer eviction on s2idle, GT-reset timeout fix) plus iwlwifi/iwlmld and btintel/btintel_pcie fixes, built for the installed kernel (7.3.4 and 7.3.9) and layered as kmod-oxp3; the stable fixes Anatase now carries itself are in patches/subsumed/kernel. | built for the installed kernel, signed with your MOK, layered as kmod-oxp3 with a regenerated initramfs (`./oxp3-install.sh`) |
 | Firmware | working | Display DMC v2.38 (v2.36 caps VRR near 74 fps, v2.38 and v2.20 follow the frame rate per tools/vrr-check.sh; --dmc-v2.20 goes back to v2.20), Bluetooth 24.80 and CPU microcode 0x11c, layered in /usr/lib/firmware/updates. | layered as oxp3-firmware together with the modules, in /usr/lib/firmware/updates (`./oxp3-install.sh`) |
 | rapl-power | working | CPU/GPU power for the overlay without opening the RAPL counters to users; also publishes dram and psys so the SAGV/memory-frequency effect is measurable without root. | /usr/local/libexec plus a system unit, installed by the driver installer (`./oxp3-install.sh`) |
-| CPU scheduler (EEVDF; scx_cosmos retired) | not-a-gap | scx_cosmos is retired: on kernel 7.3.4 only the kernel's own EEVDF keeps the thread that limits the frame rate on a P-core (GravityMark D3D11 640x360 with the main thread at 98 % of one core: EEVDF 96.4 fps / 1 % low 51.7, cosmos 94.7 / 49.8, the other sched_ext schedulers 0.2-22 % worse; tools/sched-bench.py, docs/cpu-sched-results.csv). | nothing to install: the installer disables any left-over scx unit and the kernel's EEVDF runs; tools/oxp3-scx-profile.sh switches a scheduler by hand (`./oxp3-install.sh`) |
+| OXP3 hybrid CPU scheduler | working | With two spinners the frame pipeline averaged 103.70 FPS at 11.15 W. Stock LAVD averaged 91.75 FPS at 10.15 W and EEVDF averaged 85.22 FPS at 13.05 W. | Builds pinned scx v1.1.4 with the OXP3 placement patch and enables the hybrid at boot. Stock LAVD is the fallback when the hybrid is unavailable or fails to start. (`./oxp3-install.sh`) |
 | SAGV / memory frequency | blocked | No Linux control exists: Windows pins the SAGV/QCLK-GV point through an MCHBAR register pair, while Linux only has the boot-time xe.enable_sagv switch, which can only disable. | nothing is installed; the probe is read-only and needs no root |
 | Decky status plugin | working | A Decky Loader plugin and a headless CLI over one backend, showing live Mesa, XMX, sched_ext and hardware-fix status in the Steam Quick Access Menu. | a deterministic plugin zip (built offline, or an existing one verified against the recorded sha256) installed into the root-owned Decky plugins directory, with the previous copy backed up (`sudo tools/oxp3-hw-install.sh --decky`) |
 <!-- END GENERATED: readme-summary -->

@@ -329,7 +329,7 @@ FW_NAME=oxp3-firmware
 EXTRA_UNITS=(oxp3-tdp-sync.service oxp3-xpad-sleep.service oxp3-rapl-pp1.service)
 EXTRA_STATE=/etc/oxp3-fixes
 
-# The CPU scheduler step is use_kernel_scheduler in tools/lib/install-common.sh (EEVDF).
+# The CPU scheduler step is install_gaming_scheduler in tools/lib/install-common.sh (OXP3 hybrid).
 
 # Kept local: this variant leaves the suspend units to tools/oxp3-hw-install.sh, while
 # oxp3-fixes.sh installs them here, so the two bodies genuinely differ.
@@ -548,6 +548,11 @@ do_install() {
         echo "kernel modules / firmware for $kver already in this deployment"
     fi
 
+    if (( !SKIP_SCHED )); then
+        say "CPU scheduler: OXP3 hybrid"
+        install_gaming_scheduler
+    fi
+
     # 2. gamescope / MangoHud / hhd volume fix into the writable /usr overlay of the booted deployment
     if (( ${#rpms[@]} || !SKIP_EXTRAS || !SKIP_XESS || !SKIP_MESA )); then
         if [[ $staged == staged ]]; then
@@ -583,10 +588,6 @@ do_install() {
                 echo "  --skip-flatpak: the Flatpak Steam runtime keeps Anatase's Mesa"
             fi
         fi
-        if (( !SKIP_SCHED )); then
-            say "CPU scheduler: the kernel's EEVDF"
-            use_kernel_scheduler
-        fi
         if (( !SKIP_EXTRAS )); then
             say "hhd patches: OneXPlayer 3 power limits, volume rocker (sudo)"
             install_hhd_patches
@@ -614,9 +615,7 @@ do_uninstall() {
     remove_kmod_fallback
     sudo systemctl daemon-reload
     remove_rapl_udev_rules
-    sudo systemctl disable --now oxp3-gaming-sched.service 2>/dev/null || true
-    sudo rm -f /etc/systemd/system/oxp3-gaming-sched.service
-    sudo systemctl daemon-reload
+    remove_gaming_scheduler
     uninstall_extras
     if [[ -x $here/tools/oxp3-hw-install.sh ]]; then
         sudo "$here/tools/oxp3-hw-install.sh" --uninstall --leds --power ||

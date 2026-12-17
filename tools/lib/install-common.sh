@@ -68,7 +68,7 @@ install_common_guard() {
     fi
     for v in here CACHE OUT MOK_DIR ANATASE_REPO PATCHWORK_REPO FEDORA IMAGE CTR KMOD_NAME STAMP \
              SKIP_KERNEL SKIP_GAMESCOPE SKIP_MANGOHUD SKIP_FIRMWARE SKIP_DMC SKIP_MESA SKIP_XESS \
-             SKIP_FLATPAK_GL MESA_COMMIT MESA_URL \
+             SKIP_FLATPAK_GL SKIP_SCHED MESA_COMMIT MESA_URL \
              XESS_COMMIT XESS_SRC_URL XESS_ZIP_URL XESS_ZIP_SHA XESS_DLLS XESS_PKG \
              FIRMWARE FW_NAME HHD_PATCHES VOLUME_HWDB FLATPAK_RT FLATPAK_MESA_LIST \
              FLATPAK_RT_FILES EXTRA_UNITS; do
@@ -1420,6 +1420,21 @@ EOF
 # (RPM packaging in oxp3-fixes.sh, podman/meson in oxp3-fixes-fast.sh)
 # ---------------------------------------------------------------------------------------------
 
+build_scx_hybrid() {
+    local recipe=$here/tools/build-scx-hybrid.sh
+    local patch=$here/patches/experimental/0400-scx-lavd-hybrid-placement.patch
+    local key
+    key=$( { sha256sum "$recipe" "$patch" "$here/container/Containerfile"; echo "$FEDORA"; } | sha256sum)
+    if [[ -x $OUT/scx_oxp3-hybrid ]] && cache_valid scx-hybrid "$key"; then
+        echo "  OXP3 hybrid scheduler: cached"
+        return 0
+    fi
+    say "build OXP3 hybrid scheduler (scx v1.1.4)"
+    ctr_root dnf -y install cargo clang-libs elfutils-libelf-devel zlib-ng-compat-devel pkgconf-pkg-config
+    ctr env CARGO_HOME="$CACHE/scx-cargo" "$recipe" "$CACHE"
+    cache_store scx-hybrid "$key"
+}
+
 do_build() {
     command -v podman >/dev/null || die "podman is required"
     ensure_container
@@ -1431,6 +1446,7 @@ do_build() {
     (( SKIP_XESS )) || build_xess
     (( SKIP_KERNEL )) || build_kmods
     (( SKIP_FIRMWARE )) || build_firmware
+    (( SKIP_SCHED )) || build_scx_hybrid
     say "build done: $OUT"
     ls "$OUT"
 }
@@ -2140,25 +2156,13 @@ status_dxvk() {
     return 0
 }
 
-# CPU scheduler: the kernel's own EEVDF. scx_cosmos (oxp3-gaming-sched.service) won on kernel 7.2.7
-# (Cyberpunk +4.8 %, 2026-11-08), but on 7.3.4, with the kernel's hybrid placement fixes, only EEVDF
-# puts the thread that limits the frame rate on a P-core: GravityMark D3D11 640x360, main thread at
-# 98 % of a core, 2 mirrored rounds (tools/sched-bench.py, 2026-11-24) - EEVDF 100 % on the P-cores,
-# 96.4 fps / 1% low 51.7; every sched_ext scheduler 3-22 % (cosmos 94.7 / 49.8, the others within
-# 0.2 %, LAVD -1.7 %). Retire the cosmos unit and its profile drop-ins; tools/oxp3-scx-profile.sh
-# still switches by hand.
-use_kernel_scheduler() {
-    local unit=oxp3-gaming-sched.service
-    if [[ -e /etc/systemd/system/$unit || -d /etc/systemd/system/$unit.d ]] ||
-       systemctl is-enabled --quiet "$unit" 2>/dev/null; then
-        sudo systemctl disable --now "$unit" >/dev/null 2>&1 || true
-        sudo rm -f "/etc/systemd/system/$unit"
-        sudo rm -rf "/etc/systemd/system/$unit.d"
-        sudo systemctl daemon-reload
-        echo "  CPU scheduler: kernel EEVDF (scx_cosmos retired - it kept the frame-limiting thread off the P-cores)"
-    else
-        echo "  CPU scheduler: kernel EEVDF"
-    fi
+# The hardware installer owns scheduler installation for all entry points.
+install_gaming_scheduler() {
+    sudo env OXP3_CACHE="$CACHE" "$here/tools/oxp3-hw-install.sh" --sched
+}
+
+remove_gaming_scheduler() {
+    sudo "$here/tools/oxp3-hw-install.sh" --uninstall --sched
 }
 
 status_scheduler() {
@@ -2166,9 +2170,9 @@ status_scheduler() {
     [[ $(cat /sys/kernel/sched_ext/state 2>/dev/null) == enabled ]] &&
         ops=$(cat /sys/kernel/sched_ext/root/ops 2>/dev/null)
     if [[ -n $ops ]]; then
-        echo "  CPU scheduler: sched_ext ${ops%%_*} (the install uses the kernel's EEVDF; run it again to switch)"
+        echo "  CPU scheduler: sched_ext $ops"
     else
-        echo "  CPU scheduler: kernel EEVDF"
+        echo "  CPU scheduler: kernel EEVDF (the install enables the OXP3 hybrid where available)"
     fi
 }
 

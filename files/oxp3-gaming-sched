@@ -1,0 +1,13 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+trap 'exit 0' TERM INT
+hybrid=/usr/local/libexec/scx_oxp3-hybrid
+if [[ -x $hybrid ]]; then
+    "$hybrid" && exit 0
+    echo "OXP3 hybrid exited with status $?; trying stock LAVD" >&2
+fi
+if [[ -x /usr/bin/scx_lavd ]]; then
+    exec /usr/bin/scx_lavd
+fi
+echo "No gaming scheduler available; returning to the kernel scheduler" >&2
+exit 1

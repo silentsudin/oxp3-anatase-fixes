@@ -52,7 +52,7 @@ verification* refreshes them with the fresh result.
 | XeSS XMX | `~/.cache/xess-xmx/kernels/*.cmk` | populated, no compile failures |
 | XeSS XMX | `igdext_trace.log` in the game prefix | present (tracing runs only) |
 | XeSS XMX | latest Cyberpunk `benchmarkResults/*/summary.json` | `upscalingType` / XeSS on |
-| CPU scheduler | `/sys/kernel/sched_ext/state`, `scx_cosmos` process, `oxp3-gaming-sched.service` | `enabled`, running, active |
+| CPU scheduler | `/sys/kernel/sched_ext/state`, `/sys/kernel/sched_ext/root/ops`, `oxp3-gaming-sched.service` | `enabled`, running, active |
 | Other fixes | patched `xe.ko`, `rapl-power.service`, `oxp3-rapl-pp1.service`, PL1, `platform_profile`, Heroic GameMode, Flatpak runtime override, Steam Flatpak XMX env | as recorded in `docs/WORKING-BUILD-2026-11-08.md` |
 | System | kernel, per-policy governor/EPP, GPU/Mesa, temperatures, battery | `powersave` + `balance_power`, etc. |
 
@@ -171,7 +171,7 @@ sh -n ../oxp3-status.sh
 Last recorded run on this host: `--selftest` 137/137, `npm run smoke` ok, `npm run test` ok,
 `--json` valid, `--strict` exit 2, `overall=warn` with
 `23 ok / 5 warn / 0 fail / 0 unknown`. The five warnings are the machine's
-honest state: `sched_ext` disabled / no `scx_cosmos` / `oxp3-gaming-sched.service`
+honest state: `sched_ext` disabled / no hybrid scheduler / `oxp3-gaming-sched.service`
 not installed, `igdext_trace.log` absent (tracing off), and the Steam Flatpak
 override still pointing at `cm-compile.sh` instead of the 128-GRF helper.
 See `docs/decky-plugin.md` for the full indicator list and the

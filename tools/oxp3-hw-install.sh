@@ -812,24 +812,70 @@ comp_audio_install() {
 }
 
 comp_sched_install() {
-    # The kernel's EEVDF, not scx_cosmos: on kernel 7.3.4 only EEVDF keeps the frame-limiting thread
-    # on a P-core (tools/sched-bench.py, 2026-11-24; see use_kernel_scheduler in
-    # tools/lib/install-common.sh). tools/oxp3-scx-profile.sh switches by hand.
-    say "CPU scheduler: kernel EEVDF"
-    local unit=oxp3-gaming-sched.service
-    if [[ -e $PREFIX/etc/systemd/system/$unit || -d $PREFIX/etc/systemd/system/$unit.d ]]; then
-        if (( DRY_RUN )); then
-            printf '  [dry-run] systemctl disable --now %s ; remove it and its drop-ins\n' "$unit"
-            return 0
-        fi
-        systemctl disable --now "$unit" >/dev/null 2>&1 || true
-        rm -f "$PREFIX/etc/systemd/system/$unit"
-        rm -rf "$PREFIX/etc/systemd/system/$unit.d"
-        systemctl daemon-reload
-        printf '  scx_cosmos retired; the kernel scheduler runs\n'
-    else
-        printf '  already on the kernel scheduler\n'
+    local unit=oxp3-gaming-sched.service user=${TARGET_USER:-${SUDO_USER:-}} home=$HOME
+    local lib unitpath artifact installed changed=0 ops=""
+    lib=$(p /usr/local/libexec)
+    unitpath=$(p "/etc/systemd/system/$unit")
+    installed=$lib/scx_oxp3-hybrid
+    if [[ -z $PREFIX && ! -e /sys/kernel/sched_ext/state ]]; then
+        say "CPU scheduler: sched_ext unavailable; keeping kernel EEVDF"
+        return 0
     fi
+    if [[ -n $user ]]; then home=$(user_home "$user"); fi
+    artifact=${OXP3_CACHE:-$home/.cache/oxp3-fixes}/out/scx_oxp3-hybrid
+
+    say "CPU scheduler: OXP3 hybrid"
+    if [[ -x $artifact ]]; then
+        if [[ ! -x $installed ]] || ! cmp -s "$artifact" "$installed"; then
+            run install -D -Z -m0755 "$artifact" "$installed"
+            changed=1
+        fi
+    elif [[ ! -x $installed ]]; then
+        warn "no hybrid build at $artifact; using stock LAVD if available. ./oxp3-install.sh builds the hybrid."
+    fi
+    if [[ ! -x $lib/oxp3-gaming-sched ]] || ! cmp -s "$repo/files/oxp3-gaming-sched" "$lib/oxp3-gaming-sched"; then
+        run install -D -Z -m0755 "$repo/files/oxp3-gaming-sched" "$lib/oxp3-gaming-sched"
+        changed=1
+    fi
+    if ! cmp -s "$repo/files/$unit" "$unitpath"; then
+        install_file 0644 "$repo/files/$unit" "$unitpath"
+        changed=1
+    fi
+    # Retire the override written by our profile switcher when restoring the default.
+    if [[ -e $unitpath.d/50-profile.conf ]]; then
+        run rm -f "$unitpath.d/50-profile.conf"
+        changed=1
+    fi
+    [[ -z $PREFIX ]] || return 0
+    run systemctl daemon-reload
+    run systemctl enable "$unit"
+    ops=$(cat /sys/kernel/sched_ext/root/ops 2>/dev/null || true)
+    if (( changed || DRY_RUN )) || ! systemctl is-active --quiet "$unit" ||
+       [[ -x $installed && $ops != oxp3_hybrid* ]]; then
+        run systemctl restart "$unit"
+    fi
+    (( DRY_RUN == 0 )) || return 0
+    for _ in {1..20}; do
+        ops=$(cat /sys/kernel/sched_ext/root/ops 2>/dev/null || true)
+        [[ $ops == oxp3_hybrid* || $ops == lavd* ]] && break
+        sleep 0.5
+    done
+    case $ops in
+        oxp3_hybrid*) say "CPU scheduler: $ops (hybrid active)" ;;
+        lavd*) warn "CPU scheduler: stock LAVD active ($ops); see journalctl -b -u $unit" ;;
+        *) warn "CPU scheduler: ${ops:-kernel EEVDF}; see journalctl -b -u $unit" ;;
+    esac
+}
+
+comp_sched_uninstall() {
+    local unit=oxp3-gaming-sched.service
+    say "CPU scheduler: back to the kernel's EEVDF"
+    if [[ -z $PREFIX ]]; then
+        run systemctl disable --now "$unit" || true
+    fi
+    run rm -f "$(p "/etc/systemd/system/$unit")" "$(p "/etc/systemd/system/$unit.d/50-profile.conf")" \
+        "$(p /usr/local/libexec/oxp3-gaming-sched)" "$(p /usr/local/libexec/scx_oxp3-hybrid)"
+    [[ -n $PREFIX ]] || run systemctl daemon-reload
 }
 
 comp_gfx_install() {
@@ -1472,6 +1518,10 @@ print_status() {
         "$(prefixed_yes_no /usr/local/libexec/oxp3-lowpower)" \
         "$(prefixed_yes_no /usr/local/libexec/oxp3-powerctl)" \
         "$(prefixed_yes_no /usr/local/libexec/oxp3-adaptivetdp)"
+    printf '  scheduler:    hybrid=%s unit=%s' "$(prefixed_yes_no /usr/local/libexec/scx_oxp3-hybrid)" \
+        "$(prefixed_yes_no /etc/systemd/system/oxp3-gaming-sched.service)"
+    if [[ -z $PREFIX ]]; then printf ' active=%s' "$(cat /sys/kernel/sched_ext/root/ops 2>/dev/null || echo EEVDF)"; fi
+    printf '\n'
     printf '  udev rules:   hid=%s sleep-wakeup=%s volume-hwdb=%s\n' \
         "$(prefixed_yes_no /etc/udev/rules.d/90-oxp3-hid.rules)" \
         "$(prefixed_yes_no /etc/udev/rules.d/99-oxp3-sleep-wakeup.rules)" \

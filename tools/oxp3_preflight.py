@@ -158,7 +158,7 @@ COMPONENT_FILES = {
     "audio": ("{home}/.config/pipewire/pipewire.conf.d/51-oxp3-speaker-eq.conf",),
     "sched": (
         "/etc/systemd/system/oxp3-gaming-sched.service",
-        "/usr/bin/scx_cosmos",
+        "/usr/local/libexec/scx_oxp3-hybrid",
     ),
     "gfx": (
         "/etc/systemd/system/oxp3-mesa-keep.service",
@@ -1160,7 +1160,7 @@ def check_devices(ctx: Context) -> List[Check]:
         out.append(warn(
             "dev.sched-ext", "dev", "sched_ext",
             "/sys/kernel/sched_ext/state is absent",
-            "the gaming scheduler is opt-in; check CONFIG_SCHED_CLASS_EXT and "
+            "check CONFIG_SCHED_CLASS_EXT and "
             "the kernel command line",
         ))
     return out
@@ -1225,7 +1225,7 @@ def check_kernel(ctx: Context) -> List[Check]:
         out.append(module_check(
             "kernel.sched-ext", "SCHED_CLASS_EXT",
             ("CONFIG_SCHED_CLASS_EXT",), (), WARN,
-            "sched_ext is opt-in; enable CONFIG_SCHED_CLASS_EXT to use scx_cosmos"))
+            "without CONFIG_SCHED_CLASS_EXT the install keeps the kernel's EEVDF instead of the OXP3 hybrid"))
         out.append(module_check(
             "kernel.btintel", "BT_INTEL_PCIE", ("CONFIG_BT_INTEL_PCIE",),
             BT_COMPONENTS, WARN,

@@ -1,0 +1,241 @@
+scx_lavd: steer frame threads and continuous CPU load on Intel hybrid CPUs
+
+Against sched-ext/scx v1.1.4 (e7b3a21). On the OneXPlayer 3, Intel's
+PMU CPU lists distinguish the P and E cores even when LAVD groups both
+above its average-capacity cutoff. Use those lists for hybrid placement.
+
+Check recent sleep and duty cycle for frame threads. Measure a spinner's
+execution over its current runnable interval, then revisit placement at
+tick and dispatch refill while a legal E-core is idle. Keep the idle
+claim in the placement path so an unsuccessful migration cannot strand
+an idle CPU. The ops name identifies this build in benchmark results.
+
+diff --git a/scheds/rust/scx_lavd/src/bpf/idle.bpf.c b/scheds/rust/scx_lavd/src/bpf/idle.bpf.c
+index 0ea5745..20700cf 100644
+--- a/scheds/rust/scx_lavd/src/bpf/idle.bpf.c
++++ b/scheds/rust/scx_lavd/src/bpf/idle.bpf.c
+@@ -753,6 +753,95 @@ found:
+ 	return cpu;
+ }
+ 
++#define HYBRID_FRAME_WAIT_HZ	20
++#define HYBRID_FRAME_UTIL	((LAVD_SCALE * 35 + 99) / 100)
++#define HYBRID_SPIN_NS		(100 * NSEC_PER_MSEC)
++
++/* Intel hybrid PMU classes; LAVD's big-core flag uses average capacity. */
++const volatile u8 hybrid_cpu_type[LAVD_CPU_ID_MAX];
++
++static __always_inline bool hybrid_spinner(task_ctx *taskc, u64 now)
++{
++	u64 start = READ_ONCE(taskc->hybrid_runnable_at);
++	u64 awake = time_delta(now, start);
++
++	/* acc_runtime_wall is updated on tick, stopping and dispatch refill. */
++	return start && awake >= HYBRID_SPIN_NS &&
++	       READ_ONCE(taskc->acc_runtime_wall) >= awake - awake / 10;
++}
++
++/* Peek at idle CPUs here. Only placement may claim one for the task. */
++static __noinline s32 hybrid_idle_cpu(const struct task_struct *p, s32 prev_cpu, u8 type)
++{
++	const struct cpumask *idle = scx_bpf_get_idle_cpumask();
++	s32 cpu, best = -ENOENT;
++	u32 capacity = 0;
++
++	bpf_for(cpu, 0, nr_cpu_ids) {
++		if ((u32)cpu >= LAVD_CPU_ID_MAX)
++			break;
++		if (hybrid_cpu_type[(u32)cpu] != type || !bpf_cpumask_test_cpu(cpu, idle) ||
++		    !bpf_cpumask_test_cpu(cpu, p->cpus_ptr))
++			continue;
++		if (type == HYBRID_P_CORE && cpu == prev_cpu) {
++			best = cpu;
++			break;
++		}
++		u32 cap = cpu_capacity[(u32)cpu];
++
++		if (best < 0 || cap > capacity || (cap == capacity && cpu == prev_cpu)) {
++			best = cpu;
++			capacity = cap;
++		}
++	}
++	scx_bpf_put_idle_cpumask(idle);
++	return best;
++}
++
++__hidden __noinline
++bool hybrid_can_move_spinner(struct task_struct *p, task_ctx __arg_arena *taskc,
++			     struct cpu_ctx *cpuc)
++{
++	u32 cpu = cpuc->cpu_id;
++
++	if (cpu >= LAVD_CPU_ID_MAX || hybrid_cpu_type[cpu] != HYBRID_P_CORE ||
++	    !hybrid_spinner(taskc, scx_bpf_now()) ||
++	    is_kernel_task(p) || is_effectively_pinned(taskc) || is_migration_disabled(p))
++		return false;
++
++	return hybrid_idle_cpu(p, cpu, HYBRID_E_CORE) >= 0;
++}
++
++static __always_inline s32 hybrid_pick_cpu(struct pick_ctx *ctx)
++{
++	task_ctx *taskc = ctx->taskc;
++	u64 now;
++	u8 type;
++	s32 cpu;
++
++	if (ctx->p->flags & PF_KTHREAD)
++		return -ENOENT;
++
++	now = scx_bpf_now();
++	if (hybrid_spinner(taskc, now)) {
++		type = HYBRID_E_CORE;
++	} else {
++		/* A historical wait rate survives indefinitely once a thread stops sleeping. */
++		if (!taskc->hybrid_has_slept || taskc->wait_freq < HYBRID_FRAME_WAIT_HZ ||
++		    time_delta(now, taskc->last_quiescent_clk) >= HYBRID_SPIN_NS ||
++		    taskc->util_est < HYBRID_FRAME_UTIL)
++			return -ENOENT;
++		type = HYBRID_P_CORE;
++	}
++
++	cpu = hybrid_idle_cpu(ctx->p, ctx->prev_cpu, type);
++	if (cpu < 0 || !scx_bpf_test_and_clear_cpu_idle(cpu))
++		return -ENOENT;
++	if (!bpf_cpumask_test_cpu(cpu, cast_mask(ctx->active)))
++		ovrflw_test_and_set(ctx->ovrflw, cpu);
++	return cpu;
++}
++
+ __hidden __noinline
+ s32 pick_idle_cpu(struct pick_ctx *ctx, bool extend_ovrflw, bool *is_idle)
+ {
+@@ -835,6 +924,11 @@ s32 pick_idle_cpu(struct pick_ctx *ctx, bool extend_ovrflw, bool *is_idle)
+ 		goto unlock_out;
+ 	}
+ 	/* NOTE: Now task @p is not a per-CPU task. */
++	cpu = hybrid_pick_cpu(ctx);
++	if (cpu >= 0) {
++		*is_idle = true;
++		goto unlock_out;
++	}
+ 
+ 	/*
+ 	 * Warm-CPU preference: Prefer the previous CPU while its cache and TLB
+diff --git a/scheds/rust/scx_lavd/src/bpf/intf.h b/scheds/rust/scx_lavd/src/bpf/intf.h
+index 316f456..b544df5 100644
+--- a/scheds/rust/scx_lavd/src/bpf/intf.h
++++ b/scheds/rust/scx_lavd/src/bpf/intf.h
+@@ -32,6 +32,8 @@ enum {
+  */
+ enum {
+ 	LAVD_CPU_ID_MAX			= 8192,
++	HYBRID_P_CORE			= 1,
++	HYBRID_E_CORE			= 2,
+ 
+ 	LAVD_CPDOM_MAX_NR		= 128, /* maximum number of compute domain */
+ 	LAVD_CPDOM_MAX_DIST		= 3,  /* maximum distance from one compute domain to another */
+diff --git a/scheds/rust/scx_lavd/src/bpf/lavd.bpf.h b/scheds/rust/scx_lavd/src/bpf/lavd.bpf.h
+index b2f9315..6457db9 100644
+--- a/scheds/rust/scx_lavd/src/bpf/lavd.bpf.h
++++ b/scheds/rust/scx_lavd/src/bpf/lavd.bpf.h
+@@ -268,6 +268,8 @@ struct task_ctx {
+ 	/* --- per-CPU warmth (cache/TLB state) --- */
+ 	u64	last_stopping_clk;	/* when cpu_heat was last integrated (task stopped) */
+ 	u16	cpu_heat;		/* residence-integrated heat for cpu_id [0, LAVD_SCALE] */
++	u64	hybrid_runnable_at;	/* start of the current runnable interval */
++	bool	hybrid_has_slept;	/* own sleep history, cleared on fork */
+ } __attribute__((aligned(CACHELINE_SIZE)));
+ 
+ /*
+@@ -1016,6 +1018,7 @@ struct pick_ctx {
+ 
+ 
+ s32 find_cpu_in(const struct cpumask *src_mask, struct cpu_ctx *cpuc_cur);
++bool hybrid_can_move_spinner(struct task_struct *p, task_ctx *taskc, struct cpu_ctx *cpuc);
+ s32  pick_idle_cpu(struct pick_ctx *ctx, bool extend_ovrflw, bool *is_idle);
+ 
+ bool consume_task(u64 cpdom_id);
+diff --git a/scheds/rust/scx_lavd/src/bpf/main.bpf.c b/scheds/rust/scx_lavd/src/bpf/main.bpf.c
+index 0826aa5..2d4bc87 100644
+--- a/scheds/rust/scx_lavd/src/bpf/main.bpf.c
++++ b/scheds/rust/scx_lavd/src/bpf/main.bpf.c
+@@ -1311,6 +1311,10 @@ void consume_prev(struct task_struct *prev, task_ctx *taskc_prev, struct cpu_ctx
+ 	    scx_cgroup_bw_throttled(NULL, (u64)taskc_prev) == -EAGAIN)
+ 		return;
+ 
++	/* Returning with an expired slice lets ENQ_LAST retry placement. */
++	if (!is_lock_holder_running(cpuc) && hybrid_can_move_spinner(prev, taskc_prev, cpuc))
++		return;
++
+ 	/*
+ 	 * Refill the time slice.
+ 	 */
+@@ -1615,6 +1619,7 @@ void BPF_STRUCT_OPS(lavd_runnable, struct task_struct *p, u64 enq_flags)
+ 		scx_bpf_error("Failed to lookup task_ctx for task %d", p->pid);
+ 		return;
+ 	}
++	WRITE_ONCE(p_taskc->hybrid_runnable_at, scx_bpf_now());
+ 	WRITE_ONCE(p_taskc->acc_runtime_wall, 0);
+ 	WRITE_ONCE(p_taskc->acc_runtime_invr, 0);
+ 
+@@ -1820,6 +1825,8 @@ void BPF_STRUCT_OPS(lavd_tick, struct task_struct *p)
+ 	 */
+ 	if (cpuc->nr_pinned_tasks)
+ 		shrink_slice_at_tick(p, cpuc, now);
++	else if (!is_lock_holder_running(cpuc) && hybrid_can_move_spinner(p, taskc, cpuc))
++		preempt_at_tick(p, cpuc);
+ }
+ 
+ void BPF_STRUCT_OPS(lavd_stopping, struct task_struct *p, bool runnable)
+@@ -1894,6 +1901,9 @@ void BPF_STRUCT_OPS(lavd_quiescent, struct task_struct *p, u64 deq_flags)
+ 	if (!(deq_flags & SCX_DEQ_SLEEP))
+ 		return;
+ 
++	WRITE_ONCE(taskc->hybrid_runnable_at, 0);
++	taskc->hybrid_has_slept = true;
++
+ 	/* mark the task as sleeping in the duty-cycle ravg */
+ 	now = scx_bpf_now();
+ 	ravg_accumulate_arena(&taskc->avg_util_ravg, 0, now, LAVD_RAVG_HALFLIFE_NS);
+@@ -2236,6 +2246,9 @@ s32 BPF_STRUCT_OPS_SLEEPABLE(lavd_init_task, struct task_struct *p,
+ 	taskc->pid = p->pid;
+ 	taskc->cgrp_id = args->cgroup->kn->id;
+ 
++	taskc->hybrid_runnable_at = 0;
++	taskc->hybrid_has_slept = false;
++
+ 	/* Per-CPU warmth is task+CPU private -- never inherit it. */
+ 	taskc->cpu_heat = 0;
+ 	taskc->last_stopping_clk = scx_bpf_now();
+@@ -2915,4 +2928,4 @@ SCX_OPS_DEFINE(lavd_ops,
+ 	       .init			= (void *)lavd_init,
+ 	       .exit			= (void *)lavd_exit,
+ 	       .timeout_ms		= 30000U,
+-	       .name			= "lavd");
++	       .name			= "oxp3_hybrid");
+diff --git a/scheds/rust/scx_lavd/src/main.rs b/scheds/rust/scx_lavd/src/main.rs
+index 698f418..27583c2 100644
+--- a/scheds/rust/scx_lavd/src/main.rs
++++ b/scheds/rust/scx_lavd/src/main.rs
+@@ -570,6 +570,20 @@ impl<'a> Scheduler<'a> {
+ 
+         // Initialize CPU topology with CLI arguments
+         let order = CpuOrder::new(opts.topology.as_ref(), opts.no_use_em).unwrap();
++        // Intel hybrid PMUs publish the hardware P/E types, including the low-power E cluster.
++        let types = &mut skel.maps.rodata_data.as_mut().unwrap().hybrid_cpu_type;
++        for (pmu, class) in [("cpu_core", HYBRID_P_CORE), ("cpu_atom", HYBRID_E_CORE)] {
++            let path = format!("/sys/bus/event_source/devices/{pmu}/cpus");
++            let mask = std::fs::read_to_string(&path).with_context(|| format!("reading {path}"))?;
++            let cpus = scx_utils::read_cpulist(&mask)?;
++            anyhow::ensure!(!cpus.is_empty(), "empty CPU list in {path}");
++            for cpu in cpus {
++                let entry = types.get_mut(cpu).context("hybrid CPU ID out of range")?;
++                anyhow::ensure!(*entry == 0, "overlapping hybrid PMU masks at CPU {cpu}");
++                *entry = class as u8;
++            }
++            info!("Hybrid placement: {pmu} CPUs {}", mask.trim());
++        }
+         Self::init_cpus(&mut skel, &order);
+         Self::init_cpdoms(&mut skel, &order);
+ 

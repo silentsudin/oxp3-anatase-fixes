@@ -969,42 +969,15 @@ def _sched_indicators() -> List[Dict[str, Any]]:
             )
         )
 
-    running: List[int] = []
-    try:
-        pids = [name for name in os.listdir(PROC_ROOT) if name.isdigit()]
-    except OSError:
-        pids = []
-    for name in pids:
-        pid = int(name)
-        comm = _proc_comm(pid)
-        if comm == "scx_cosmos":
-            running.append(pid)
-        else:
-            args = _proc_cmdline(pid)
-            if args and os.path.basename(args[0]) == "scx_cosmos":
-                running.append(pid)
-    if running:
-        items.append(
-            ind(
-                "sched.scx_cosmos",
-                "scx_cosmos running",
-                "ok",
-                "pid %s" % ", ".join(str(p) for p in running[:3]),
-                "scx_cosmos -c 0 -p 0 is the shipped gaming profile.",
-                PROC_ROOT,
-            )
-        )
-    else:
-        items.append(
-            ind(
-                "sched.scx_cosmos",
-                "scx_cosmos running",
-                "warn",
-                "not running",
-                "Without a loaded scheduler the kernel uses EEVDF.",
-                PROC_ROOT,
-            )
-        )
+    ops_path = _sys("/kernel/sched_ext/root/ops")
+    ops = (_read_text(ops_path, 128) or "").strip()
+    hybrid = ops == "oxp3_hybrid" or ops.startswith("oxp3_hybrid_")
+    # Keep the existing indicator ID for consumers of older reports.
+    items.append(ind(
+        "sched.scx_cosmos", "OXP3 hybrid scheduler", "ok" if hybrid else "warn",
+        ops or "not running", None if hybrid else "The installed default is oxp3_hybrid.",
+        ops_path,
+    ))
     items.append(_unit_indicator("sched.unit", "oxp3-gaming-sched.service", SCHED_UNIT))
     return items
 
@@ -3343,7 +3316,6 @@ class Plugin:
 # No hardware, no systemd, no privileges: the fixture scripts are ours.
 # ---------------------------------------------------------------------------
 _FIXTURE_GAME_PID = 4242
-_FIXTURE_SCX_PID = 4343
 _FIXTURE_GLOBALS = (
     "SYS_ROOT",
     "PROC_ROOT",
@@ -3529,14 +3501,11 @@ class _World:
             ("%s\0--api_token=fixture-supersecret\0" % exe).encode("utf-8")
         )
         (game / "environ").write_bytes(self._environ())
-        scx = self.proc / str(_FIXTURE_SCX_PID)
-        scx.mkdir(parents=True, exist_ok=True)
-        (scx / "comm").write_text("scx_cosmos\n")
-        (scx / "cmdline").write_bytes(b"scx_cosmos\0-c\00\0-p\00\0")
-        (scx / "environ").write_bytes(b"")
 
     def _sys(self) -> None:
         _fixture_write(self.sys / "kernel/sched_ext/state", self.sched + "\n")
+        if self.sched == "enabled":
+            _fixture_write(self.sys / "kernel/sched_ext/root/ops", "oxp3_hybrid_1.1.4\n")
         _fixture_write(self.sys / "class/powercap/intel-rapl:0/constraint_0_power_limit_uw", "35000000\n")
         _fixture_write(
             self.sys / "class/powercap/intel-rapl-mmio:0/constraint_0_power_limit_uw",

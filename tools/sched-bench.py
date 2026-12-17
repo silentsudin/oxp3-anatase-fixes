@@ -10,12 +10,27 @@ scx_cosmos the thread sat on E-cores (Smart caps 2.0 GHz) while both P-cores idl
 Each candidate scheduler is loaded live (sched_ext swaps in under a second), GravityMark runs headless
 as the invoking user with tools/game-limit-capture.py alongside, and the order is mirrored
 (A B C ... C B A) so drift (temperature, caches) cancels. A scheduler that the sched_ext watchdog
-unloads mid-run is reported as invalid, not as a result. oxp3-gaming-sched.service (scx_cosmos)
-is always restored at the end, also on Ctrl-C.
+unloads mid-run is reported as invalid, not as a result. The starting state is restored at the end,
+also on Ctrl-C: oxp3-gaming-sched.service (the installed gaming profile) where it is enabled, otherwise EEVDF.
 
     sudo tools/sched-bench.py                      # every candidate, 2 rounds (~1 h)
     sudo tools/sched-bench.py --only cosmos,lavd   # a subset
     sudo tools/sched-bench.py --list
+    sudo tools/sched-bench.py --only eevdf,lavd --spinners 2   # Elden Ring's case, see below
+    sudo tools/sched-bench.py --workload pipeline --only eevdf,lavd,hybrid --spinners 1
+
+--spinners N starts N always-busy threads (user-space loops that never sleep) for each run. That is
+Elden Ring on 2026-11-27: Easy Anti-Cheat's thread and a shader compiler spun at 94-96 % on both
+P-cores, and the main thread, the one that limits the frame rate, ran on E-cores. On two P-cores the
+right answer is the frame thread on one and a spinner on the other; "hot thread on P" says which
+scheduler gets there.
+
+--workload pipeline runs tools/sched-pipeline.c instead of GravityMark: a main and a render thread
+that hand each frame to each other with fixed work per frame, plus the spinners. GravityMark's frame
+rate hardly depends on which core its frame thread uses (97.9 fps on a P-core 99 % of the time,
+96.9 at 17 %); this one does (one frame of main-thread work: 9.9 ms on a P-core, 16.3 ms on an
+E-core, 20.8 ms on an LP E-core, at Smart level 0's caps), so it can judge P/E placement. It is
+built as the invoking user and runs pinned to cpu0-9 like the Gamemode session.
 
 The CPU caps are left as they are (hhd's CPU Boost setting); they are recorded with each run.
 """
@@ -46,8 +61,14 @@ CANDIDATES = {
                        "--primary-overload-us", "1000", "-P"], "cosmos"),
     # autopilot is LAVD's default. Never --performance here: sched-ext/scx #3340 (pegged CPU, leak)
     "lavd": (["scx_lavd"], "lavd"),
+    # autopilot packs a light total load onto the fewest cores, and its energy model fills E-cores
+    # first: Elden Ring's main thread ran on E-cores with both P-cores idle (2026-11-27). This order
+    # fills the P-cores first, then E, then LP E (it implies --no-use-em).
+    "lavd-pfirst": (["scx_lavd", "--cpu-pref-order", "0-1,2-9,10-13"], "lavd"),
     # scx_lavd 1.1.4 rejects --balanced with --no-core-compaction ("conflicting options")
     "lavd-balanced": (["scx_lavd", "--balanced"], "lavd"),
+    # The installer builds the patched LAVD and installs it here.
+    "hybrid": (["/usr/local/libexec/scx_oxp3-hybrid"], "oxp3_hybrid"),
     "beerland-perf": (["scx_beerland", "-m", "performance"], "beerland"),
     "p2dq": (["scx_p2dq"], "p2dq"),
     "bpfland": (["scx_bpfland"], "bpfland"),
@@ -82,13 +103,18 @@ def stop_all():
 def load(name: str) -> bool:
     cmd, ops = CANDIDATES[name]
     stop_all()
+    if sched_ops():
+        return False
     if cmd is None:
-        return not sched_ops()
+        return True
     exe = sh("bash", "-c", f"command -v {cmd[0]}").stdout.strip()
     if not exe:
         print(f"   {name}: {cmd[0]} not installed", flush=True)
         return False
-    sh("systemd-run", f"--unit={BENCH_UNIT}", "--collect", "--quiet", exe, *cmd[1:])
+    started = sh("systemd-run", f"--unit={BENCH_UNIT}", "--collect", "--quiet", exe, *cmd[1:])
+    if started.returncode:
+        print(started.stderr.strip(), flush=True)
+        return False
     for _ in range(100):
         if sched_ops().startswith(ops):
             return True
@@ -98,6 +124,8 @@ def load(name: str) -> bool:
 
 def restore():
     sh("systemctl", "stop", f"{BENCH_UNIT}.service")
+    if sh("systemctl", "is-enabled", "--quiet", UNIT).returncode != 0:
+        return                             # the installer retired it: EEVDF is the restored state
     sh("systemctl", "start", UNIT)
     for _ in range(100):                   # the service is up before its scheduler is loaded
         if sched_ops():
@@ -124,13 +152,90 @@ def as_user(user: pwd.struct_passwd, *cmd, **kw):
     return subprocess.Popen(["sudo", "-u", user.pw_name, *env, *cmd], **kw)
 
 
-def run_one(user, name: str, out: Path, seq: int, switch: bool = True) -> dict:
+def start_spinners(user, n: int) -> list[subprocess.Popen]:
+    """n user-space loops that never sleep, started as the user (they stand in for a game's
+    always-busy threads); stop_spinners() ends them."""
+    return [as_user(user, "sh", "-c", "while :; do :; done",
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for _ in range(n)]
+
+
+def stop_spinners(procs: list[subprocess.Popen]):
+    for p in procs:
+        p.terminate()       # sudo forwards SIGTERM to the loop (it cannot forward SIGKILL)
+    for p in procs:
+        try:
+            p.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+    # the loops run under sudo -u: make sure none outlives the run
+    sh("pkill", "-KILL", "-f", "^sh -c while :; do :; done$")
+
+
+def build_pipeline(user) -> Path:
+    """Compile tools/sched-pipeline.c as the user into their cache; returns the binary."""
+    exe = Path(user.pw_dir) / ".cache/oxp3-fixes/sched-pipeline"
+    p = as_user(user, "sh", "-c", f'mkdir -p "{exe.parent}" && cc -O2 -pthread -o "{exe}" '
+                f'"{REPO / "tools/sched-pipeline.c"}"', stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True)
+    out, _ = p.communicate(timeout=120)
+    if p.returncode != 0:
+        sys.exit(f"could not build tools/sched-pipeline.c:\n{out}")
+    return exe
+
+
+def measure_pipeline(user, exe: Path, spinners: int, row: dict) -> dict:
+    """60 s of the pipeline after its 10 s warm-up, pinned to cpu0-9 as the Gamemode session is."""
+    p = as_user(user, "taskset", "-c", "0-9", str(exe), "-s", "60", "-w", "10", "-n", str(spinners),
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    watts, cap_samples, t_end = [], Counter(), time.monotonic() + 70
+    time.sleep(12)                          # past the warm-up
+    while p.poll() is None and time.monotonic() < t_end:
+        cap_samples[caps()] += 1
+        try:
+            watts.append(float(Path("/run/rapl-power/package-0").read_text()))
+        except (OSError, ValueError):
+            pass
+        time.sleep(1)
+    out, _ = p.communicate(timeout=300)
+    row["measured_caps_samples"] = dict(cap_samples)
+    if watts:
+        row["pkg_w"] = statistics.median(watts)
+    kv = dict(f.split("=", 1) for f in out.split() if "=" in f)
+    if p.returncode == 0 and "fps" in kv:
+        row.update(fps=float(kv["fps"]), low1=float(kv["low1"]), p99_ms=float(kv["p99_ms"]),
+                   hot_on_p=float(kv["main_on_p"]), render_on_p=float(kv["render_on_p"]),
+                   spinner_on_p=[float(kv[f"spin{i}_on_p"]) for i in range(spinners)],
+                   placement_metric="percent_of_thread_task_clock_on_p")
+    else:
+        row["note"] = out.strip()[-200:] or f"pipeline exited with status {p.returncode}"
+    return row
+
+
+def run_one(user, name: str, out: Path, seq: int, switch: bool = True, spinners: int = 0,
+            pipeline: Path | None = None) -> dict:
     label = f"{seq:02d}-{name}"
     loaded = load(name) if switch else sched_ops().startswith(CANDIDATES[name][1] or "~")
-    row = {"seq": seq, "sched": name, "caps": caps(), "loaded": loaded, "valid": False}
+    row = {"seq": seq, "sched": name, "caps": caps(), "loaded": loaded, "valid": False,
+           "spinners": spinners}
     if not loaded:
         row["note"] = "did not load"
         return row
+    if pipeline:
+        row["workload"] = "pipeline"
+        measure_pipeline(user, pipeline, spinners, row)   # the pipeline runs its own spinners
+        still = sched_ops().startswith(CANDIDATES[name][1]) if CANDIDATES[name][1] else not sched_ops()
+        row["valid"] = bool(still and row.get("fps"))
+        if not still:
+            row["note"] = "scheduler unloaded during the run (sched_ext watchdog?)"
+        return row
+    spin = start_spinners(user, spinners)
+    try:
+        return measure(user, name, out, label, row)
+    finally:
+        stop_spinners(spin)
+
+
+def measure(user, name: str, out: Path, label: str, row: dict) -> dict:
     tsv = out / f"{label}.threads.tsv"
     cap = as_user(user, sys.executable, "-I", str(REPO / "tools/game-limit-capture.py"),
                   "--exe", "GravityMark.exe", "--seconds", "110", "--wait", "180", "--skip", "25",
@@ -166,6 +271,10 @@ def main() -> int:
     ap.add_argument("--only", help="comma-separated candidates (default: all)")
     ap.add_argument("--rounds", type=int, default=2, help="mirrored rounds (default 2)")
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--workload", choices=("gravitymark", "pipeline"), default="gravitymark",
+                    help="what runs under each scheduler (default gravitymark)")
+    ap.add_argument("--spinners", type=int, default=0,
+                    help="always-busy threads running alongside GravityMark (default 0)")
     ap.add_argument("--plumbing-test", action="store_true",
                     help="one run on the running scheduler, no root, no switching")
     a = ap.parse_args()
@@ -193,20 +302,45 @@ def main() -> int:
     out = Path(user.pw_dir) / ".cache/oxp3-fixes/gpu-bench/results" / f"sched-bench-{time.strftime('%Y%m%d-%H%M%S')}"
     out.mkdir(parents=True)
     os.chown(out, user.pw_uid, user.pw_gid)
-    print(f"{len(order)} runs (~{len(order) * 3.5:.0f} min), results in {out}", flush=True)
+    print(f"{len(order)} runs, {a.workload}, {a.spinners} spinner(s), results in {out}", flush=True)
+    pipeline = build_pipeline(user) if a.workload == "pipeline" else None
     rows = []
     try:
         for i, name in enumerate(order, 1):
             print(f"[{i}/{len(order)}] {name} ...", flush=True)
-            row = run_one(user, name, out, i)
+            row = run_one(user, name, out, i, spinners=a.spinners, pipeline=pipeline)
             rows.append(row)
-            print(f"   fps {row.get('fps', '-')}  1% low {row.get('low1', '-')}  hot thread "
-                  f"{row.get('hot_pct', '-')} % on P {row.get('hot_on_p', '-')} %  caps {row['caps']}"
+            placement = f"hot thread {row.get('hot_pct', '-')} % on P {row.get('hot_on_p', '-')} %"
+            if pipeline and row["valid"]:
+                placement = (f"P-core CPU time (%)  main {row['hot_on_p']}  render {row['render_on_p']}"
+                             f"  spinners {row['spinner_on_p']}  package {row.get('pkg_w', '-')} W")
+            print(f"   fps {row.get('fps', '-')}  1% low {row.get('low1', '-')}  {placement}  caps {row['caps']}"
                   f"{'' if row['valid'] else '  INVALID: ' + row.get('note', '')}", flush=True)
             (out / "runs.json").write_text(json.dumps(rows, indent=1))
     finally:
         restore()
-        print(f"restored {UNIT}: {sched_ops() or 'EEVDF'}", flush=True)
+        print(f"restored: {sched_ops() or 'EEVDF'}", flush=True)
+
+    if pipeline:
+        headings = ["scheduler", "runs", "fps", "1% low", "pkg W", "main P%", "render P%"]
+        headings.extend(f"spin{i} P%" for i in range(a.spinners))
+        lines = ["  ".join(headings)]
+        for name in names:
+            valid = [r for r in rows if r["sched"] == name and r["valid"]]
+            if not valid:
+                lines.append(f"{name}  0/{a.rounds} valid")
+                continue
+            values = [name, f"{len(valid)}/{a.rounds}"]
+            for key in ("fps", "low1", "pkg_w", "hot_on_p", "render_on_p"):
+                samples = [r[key] for r in valid if key in r]
+                values.append(f"{statistics.mean(samples):.2f}" if samples else "-")
+            for i in range(a.spinners):
+                values.append(f"{statistics.mean(r['spinner_on_p'][i] for r in valid):.2f}")
+            lines.append("  ".join(values))
+        summary = "\n".join(lines)
+        print("\n" + summary)
+        (out / "summary.txt").write_text(summary + "\n")
+        return int(any(not r["valid"] for r in rows))
 
     print(f"\n{'scheduler':18s} {'runs':>4s} {'fps':>7s} {'1% low':>7s} {'hot thr':>7s} {'on P':>5s} {'pkg W':>6s}")
     base = None
@@ -217,7 +351,9 @@ def main() -> int:
             bad = [r.get("note", "") for r in rows if r["sched"] == n]
             print(f"{n:18s} {0:4d}  invalid: {bad[0] if bad else 'not run'}")
             continue
-        m = lambda k: statistics.mean(r[k] for r in ok if r.get(k) is not None)
+        def m(k):
+            vals = [r[k] for r in ok if r.get(k) is not None]
+            return statistics.mean(vals) if vals else float("nan")
         table.append((n, len(ok), m("fps"), m("low1"), m("hot_pct"), m("hot_on_p"), m("pkg_w")))
     for n, k, fps, low, hot, onp, w in sorted(table, key=lambda t: -t[2]):
         if n == "cosmos":
