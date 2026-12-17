@@ -7,9 +7,9 @@
 #   - MangoHud:  CPU power, GPU power and VRAM in the Gamemode overlay on Intel iGPUs,
 #                with power from the rapl-power service (counters stay root-only)
 #   - kernel:    MOK-signed xe, iwlwifi and btintel modules for the installed Anatase kernel:
-#                VBT VS/PE-O backport (white dots, HDR retoggle black screen), VRR/DSB timing,
-#                resume out-of-memory fix, 7.2.13 stable and 7.3/7.4 Wi-Fi/Bluetooth fixes
-#   - firmware:  display DMC v2.20 (VRR cap with v2.36), Bluetooth 24.80, CPU microcode 0x11c
+#                VBT VS/PE-O backport (white dots, HDR retoggle black screen), resume out-of-memory
+#                fix, no buffer eviction on s2idle, PCON VRR, 7.4 Wi-Fi/Bluetooth fixes
+#   - firmware:  display DMC v2.38 (VRR cap with v2.36), Bluetooth 24.80, CPU microcode 0x11c
 #   - extras:    MSR PL1 kept at hhd's TDP, speaker route check after boot/resume and speaker
 #                name, volume rocker taps (hhd patch + atkbd force-release), no 5 s xpad wait on
 #                suspend, GPU power zone check at boot, thermald off (no tables in this BIOS)
@@ -506,15 +506,28 @@ KMODS=(
 LF=https://gitlab.com/kernel-firmware/linux-firmware/-/raw
 # <installed path under /usr/lib/firmware/updates>|<url>|<sha256>|<what>
 FIRMWARE=(
-    # Display DMC v2.20: v2.36 (Anatase) ends a late VRR frame only at the 30 Hz maximum, which
-    # caps VRR at about 74 fps (onexplayer3-steamos-setup issue #1). --stock-dmc keeps v2.36.
-    "i915/xe3lpd_dmc.bin|$LF/d2e1085e36fb/i915/xe3lpd_dmc.bin|fc585fc5758fd68e1d4ba8397bfb5311ae9fa1f287b6a23b96369e5bad06584f|dmc"
+    # Display DMC v2.38 (linux-firmware 38999bf6, 2026-12-09). v2.36 (Anatase) ends a late VRR
+    # frame only at the 30 Hz maximum, which caps VRR at about 74 fps (onexplayer3-steamos-setup
+    # issue #1); v2.38 does not: tools/vrr-check.sh on 2026-12-17 measured 100/85/60 fps ->
+    # 100.0/85.2/60.1 Hz. --stock-dmc keeps v2.36; ./oxp3-install.sh --dmc-v2.20 goes back to v2.20.
+    "i915/xe3lpd_dmc.bin|$LF/38999bf668c0a5f394c46743d684ebbdad6f9c70/i915/xe3lpd_dmc.bin|5ca5e142243f9edcac8f358c55f8004d4fc725a041086d51272204ccc8d8fb85|dmc"
     # Bluetooth BE201 24.80.0.2 (Anatase: 24.70)
     "intel/ibt-00a0-0291-pci.sfi|$LF/8a2941fae0d02364d8ae6542ba890fd496681b55/intel/ibt-00a0-0291-pci.sfi|6ea03de60bdd6231387f561fbae53b1aaedfd906437b3c2216b45df1d4f01e45|bt"
     "intel/ibt-00a0-0291-iml.sfi|$LF/8a2941fae0d02364d8ae6542ba890fd496681b55/intel/ibt-00a0-0291-iml.sfi|69beb77387a79a75ee741ff6f88f782a0fc44c8b2efcc7bcb41c413122928026|bt"
     # CPU microcode 06-cc-02 0x11c (Intel microcode-20260811; Anatase: 0x11b)
     "intel-ucode/06-cc-02|https://raw.githubusercontent.com/intel/Intel-Linux-Processor-Microcode-Data-Files/microcode-20260811/intel-ucode/06-cc-02|4e43bb4d23c3638f8c16967d61e8f6456ae0da2ddd1da82ab579a50715147bb1|ucode"
 )
+# Previous display DMC, v2.20 (the default until 2026-12-17, also free of the v2.36 VRR cap):
+# ./oxp3-install.sh --dmc-v2.20 sets OXP3_DMC=v2.20. v2.38 was the opt-in test value; it is the
+# default now, so it is accepted and changes nothing.
+DMC_V220="i915/xe3lpd_dmc.bin|$LF/d2e1085e36fb/i915/xe3lpd_dmc.bin|fc585fc5758fd68e1d4ba8397bfb5311ae9fa1f287b6a23b96369e5bad06584f|dmc"
+case ${OXP3_DMC:-} in
+    ''|v2.38) ;;
+    v2.20) for _i in "${!FIRMWARE[@]}"; do
+               [[ ${FIRMWARE[_i]} == *'|dmc' ]] && FIRMWARE[_i]=$DMC_V220
+           done; unset _i ;;
+    *) echo "unknown OXP3_DMC=$OXP3_DMC (supported: v2.20)" >&2; exit 2 ;;
+esac
 FW_NAME=oxp3-firmware
 
 # ---------------------------------------------------------------------------------------------

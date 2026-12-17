@@ -206,7 +206,7 @@ components:
     state: working
     group: driver-stack
     headline: true
-    summary: "Display DMC v2.20 (v2.36 caps VRR near 74 fps), Bluetooth 24.80 and CPU microcode 0x11c, layered in /usr/lib/firmware/updates."
+    summary: "Display DMC v2.38 (v2.36 caps VRR near 74 fps, v2.38 and v2.20 follow the frame rate per tools/vrr-check.sh; --dmc-v2.20 goes back to v2.20), Bluetooth 24.80 and CPU microcode 0x11c, layered in /usr/lib/firmware/updates."
     implementation:
       - oxp3-fixes-fast.sh
       - tools/lib/install-common.sh

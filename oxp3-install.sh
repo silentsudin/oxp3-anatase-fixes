@@ -17,6 +17,8 @@
 #
 # Options: --dry-run  --status  --skip-build  --skip-hw  --skip-mok  --skip-verify
 #          --uninstall  --force  --harman PATH|--harman-force|--no-harman
+#          --dmc-v2.20  display DMC v2.20 instead of the default v2.38; remembered for later runs
+#          --dmc-default  back to the default DMC v2.38
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -28,6 +30,7 @@ mok_dir=${OXP3_MOK_DIR:-$HOME/.local/share/oxp3-fixes/mok}
 
 DRY=0 SKIP_BUILD=0 SKIP_HW=0 SKIP_MOK=0 SKIP_VERIFY=0 FORCE=0 ACTION=install
 HARMAN_PATH=${OXP3_HARMAN_PATH:-} NO_HARMAN=0 HARMAN_FORCE=0
+DMC_CHOICE=""
 say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 info() { printf '   %s\n' "$*"; }
 warn() { printf '   warning: %s\n' "$*" >&2; }
@@ -55,6 +58,9 @@ while (( $# )); do
         --harman=*) HARMAN_PATH=${1#*=} ;;
         --no-harman) NO_HARMAN=1 ;;
         --harman-force) HARMAN_FORCE=1 ;;
+        --dmc-v2.20) DMC_CHOICE=v2.20 ;;
+        --dmc-v2.38) DMC_CHOICE=default ;;   # the opt-in test value; v2.38 is the default now
+        --dmc-default) DMC_CHOICE=default ;;
         -h|--help) awk 'NR > 1 && /^set -uo pipefail/ { exit } NR > 1 && /^#/ { sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; usage ;;
     esac
@@ -66,6 +72,18 @@ done
 if [ -n "$HARMAN_PATH" ] && [ -e "$HARMAN_PATH" ]; then
     mkdir -p "$state_dir"; printf '%s\n' "$(readlink -f -- "$HARMAN_PATH")" >"$state_dir/harman-path" 2>/dev/null || true
 fi
+
+# Display DMC choice: remembered, so the run after the reboot builds the same firmware package
+# instead of quietly going back to the default (which would stage yet another deployment).
+OXP3_DMC=$(cat "$state_dir/dmc" 2>/dev/null || true)
+# v2.38 was stored by the opt-in test; it is the default now, so the stored choice is dropped
+[[ $OXP3_DMC == v2.38 && $DMC_CHOICE == "" ]] && DMC_CHOICE=default
+case $DMC_CHOICE in
+    v2.20) OXP3_DMC=v2.20; (( DRY )) || { mkdir -p "$state_dir"; echo v2.20 >"$state_dir/dmc"; } ;;
+    default) OXP3_DMC=""; (( DRY )) || rm -f "$state_dir/dmc" ;;
+esac
+export OXP3_DMC
+[[ -n $OXP3_DMC ]] && echo "display DMC: $OXP3_DMC (./oxp3-install.sh --dmc-default goes back to v2.38)"
 
 [[ $ACTION == install ]] && (( EUID != 0 )) || true
 
@@ -206,7 +224,7 @@ if ! has_kernel_stack || ! has_firmware; then
         die "no build artifacts in $out and --skip-build was given; run ./oxp3-fixes.sh build"
     fi
     say "first install: stage kernel modules + firmware"
-    run sudo OXP3_USER="$(id -un)" "$here/oxp3-fixes.sh" install || die "install failed"
+    run sudo OXP3_USER="$(id -un)" OXP3_DMC="${OXP3_DMC:-}" "$here/oxp3-fixes.sh" install || die "install failed"
     say "reboot required to boot the patched kernel/firmware"
     if (( MOK_NEEDED )); then
         info "in the blue MOK manager choose 'Enroll MOK' -> the oxp3 key, then continue booting"
@@ -277,7 +295,7 @@ elif ! have_artifacts; then
     die "no build artifacts in $out and --skip-build was given; run ./oxp3-install.sh without --skip-build"
 fi
 say "second install: overlay Mesa/gamescope/MangoHud/XMX/extras"
-run sudo OXP3_USER="$(id -un)" "$here/oxp3-fixes.sh" install || die "install failed"
+run sudo OXP3_USER="$(id -un)" OXP3_DMC="${OXP3_DMC:-}" "$here/oxp3-fixes.sh" install || die "install failed"
 # A rebuilt kernel module or firmware package is staged as a new deployment by that install,
 # which then stops before the overlay step: finish after the reboot, like the first run.
 if (( ! DRY )) && [[ $(staged_deployment) == yes ]]; then

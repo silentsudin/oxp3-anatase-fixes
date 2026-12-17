@@ -1396,7 +1396,7 @@ Source0:        firmware.tar
 %global debug_package %{nil}
 %description
 Firmware files that take priority over linux-firmware / microcode_ctl through
-/usr/lib/firmware/updates: display DMC v2.20 (VRR cap with v2.36), Bluetooth 24.80,
+/usr/lib/firmware/updates: display DMC v2.38 (VRR cap with v2.36), Bluetooth 24.80,
 CPU microcode 06-cc-02 0x11c.
 %prep
 %setup -c -T
