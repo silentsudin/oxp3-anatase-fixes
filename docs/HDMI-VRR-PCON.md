@@ -84,6 +84,16 @@ HBR3 link; LG TV "LG TV SSCR2" (HF-VSDB VRR 40-120 Hz, AMD VSDB v2 40-120 Hz).
   it, so starting or leaving an HDR game needs no modeset. Not explained by this: one
   reset in the Steam menu (22:49:42) 20 s after Gamemode started, with the output
   measurement at 1920 throughout.
+  **"Dock refuses to connect" in Gamemode (11-25 22:50, 12-04 19:40-19:42).** The same
+  reset, repeated: after each Gamemode modeset at 4K120 (HDR output, MSA hold logged)
+  the whole dock re-enumerated 7-25 s later, so DP-1 never stayed long enough to be
+  used. Switching to the desktop worked because the next attach came while no
+  Gamemode modeset was in flight. On 12-04 the converter stopped answering RC reads
+  within 0.5 s of each attach, the HDMI output measurement (`0x20330004`) read 0 at
+  the second and third attach, and the AC adapter dropped and came back (ac 0 -> 1),
+  so the dock itself rebooted. fwupd also tried to enable RC mode on the converter
+  at 19:40:54 ("failed to enable remote control"), the same second the first attach
+  failed; it did so once in the whole log, so it is not the general cause.
   **Host side after a drop.** `intel_tc_port_link_reset_work` failed its reset commit
   (`drm_WARN_ON(ret)` at `intel_tc.c:1837`, 11-25 only). `intel_dp_detect()` had already
   cleared the sink's DSC caps on the disconnect, and upstream's own FIXME there says this
@@ -109,6 +119,21 @@ HBR3 link; LG TV "LG TV SSCR2" (HF-VSDB VRR 40-120 Hz, AMD VSDB v2 40-120 Hz).
 - **YCbCr 4:2:0 pass-through** to a PCON that can pass it, instead of 4:4:4 for the
   PCON to convert. 4K120 on the 2-lane link still needs DSC either way (DP carries
   4:2:0 at the full pixel rate: 1188 MHz x 12 bpp = 14.3 Gbit/s > 12.96).
+- **10-bit colour over FRL (2026-12-04).** The converter's DFP caps (DPCD 0x80 =
+  `0b f0 79 1e`) give a 600 MHz TMDS limit, max 10 bpc, source control mode and
+  48 Gbit/s FRL. Its HDMI side runs FRL by itself (DPCD 0x3036 = `0x3f`/`0x21`), but
+  i915's bpc loop holds every depth to the 600 MHz TMDS clock, so 4K120 went out as
+  4:2:0 at **8 bpc** (594 MHz; 10 bpc would be 742.5). The converter's live VSC
+  (`oxp3-dock-watch`: `vsc 00 36 81 00`, byte 2 low bits 1 = 8 bpc) showed it, in
+  Gamemode and on the desktop. HDR PQ at 8 bits with no dithering is the stepped
+  gradients on skies; the internal panel runs 10 bpc. On 11-22 the series carried
+  0021 (Xiao Lu's upstream FRL fix) and 4K120 ran RGB at 10 bpc; 0021 was archived
+  with the VRR experiments that evening, which is when this started. 0200 now keeps
+  the format the TMDS check picks at 8 bpc (4:2:0 at 4K120, about 18 Gbit/s FRL
+  at 10 bpc) and checks 10/12 bpc against the lower of the converter's and the TV's
+  FRL bandwidth. Upstream's fix selects RGB 10 bpc instead (about 36 Gbit/s on
+  HDMI). If the 10-bit DSC config ever fails, i915's second pass forces 8 bpc again.
+  Check: `journalctl -u oxp3-dock-watch` should show `vsc 00 3x 82 00` (`82` = 10 bpc).
 - **Diagnostics.** Reads the header-only AS SDP back correctly (the state checker
   failed on it) and logs the SPD bytes the hardware holds (`DP SPD SDP readback:`,
   drm.debug KMS): `03 78 78` at fixed 120 Hz, `07 28 78` with VRR active.
@@ -159,9 +184,10 @@ differently on this dock. The decompiled functions and the Ghidra script are in
   (see above), so it is not how Windows keeps this dock working.
 - **HDMI 2.1 FRL.** Windows trains the converter's FRL link itself (DPCD 0x305A/0x305B,
   rate from the TV's and the converter's limits; TMDS set explicitly otherwise). i915
-  has the same code but runs it only when the converter advertises source control
-  mode, which this one doesn't; the converter picks its link itself and the desktop's
-  4K120 4:2:0 runs on FRL that way.
+  has the same code, gated on source control mode (DPCD 0x82 bit 5, which this
+  converter sets) and an HDMI 2.1 sink, but no capture shows it training (no 0x305A
+  writes, source OUI never written); the converter picks its link itself and runs
+  4K120 on FRL (0x3036 = `0x3f`/`0x21`; `0x3e` is TMDS).
 
 ## Removed
 
