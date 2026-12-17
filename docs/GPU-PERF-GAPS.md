@@ -28,10 +28,10 @@ native-Vulkan "1280x720" figures before it were rendered at 1600x900.
 
 | layer | what | where |
 |---|---|---|
-| Mesa | **26.3.1** (`MESA_COMMIT=fec8830e…`, `oxp3-fixes.sh:103`), one build for host x86_64/i686 and the Flatpak GL extension | `oxp3-fixes.sh` `build_mesa`, `tools/lib/install-common.sh:1686-1860` |
-| Mesa patches applied | `patches/mesa/0200` (rate-limit queue-ban query), `0201` (fence batch resets), `0206` (mesh URB full-slot writes); all of `patches/mesa-26.3/` (C-for-Metal kernel injection for XeSS XMX 0001-0005, coopmat var lowering 0006, Jay helper predication 0007, mesh compact outputs 0207, +17 % GravityMark mesh); all of `patches/mesa-26.3-backports/` (5 upstream commits) | globs at `oxp3-fixes.sh:118-120,466` and `install-common.sh:1751-1756,1809-1811` |
-| Mesa patches **not** applied | `patches/mesa/0212` (RT TLAS tuning, main-only), `0213`/`0214` (coopmat 16x8x16), `0215` (iris fp16 for rusticl); `patches/subsumed/0205`, `0208`, `0211`; `patches/rejected/0209`, `0210` | `docs/xess-xmx.md:23`, `docs/BEST-CONFIG.md:121` |
-| Kernel `xe` | 7.3.4-an02 plus upstream stable fixes (`patches/kernel/0101-0161`): correctness, shrinker, display. **No** frequency, GuC SLPC or power-sharing tuning | `patches/kernel/` |
+| Mesa | **26.3.2** (`MESA_COMMIT=959338a3…`, `oxp3-fixes.sh:103`; 26.3.1 until 2026-12-17), one build for host x86_64/i686 and the Flatpak GL extension | `oxp3-fixes.sh` `build_mesa`, `tools/lib/install-common.sh:1686-1860` |
+| Mesa patches applied | `patches/mesa/0200` (rate-limit queue-ban query), `0201` (fence batch resets), `0206` (mesh URB full-slot writes); all of `patches/mesa-26.3/` (C-for-Metal kernel injection for XeSS XMX 0001-0005, coopmat var lowering 0006, Jay helper predication 0007, TLAS encode tuning 0011, descriptor pool refs 0012, mesh compact outputs 0207, +17 % GravityMark mesh); all of `patches/mesa-26.3-backports/` (4 26.3 fixes plus 12 commits from main, section 9) | globs at `oxp3-fixes.sh:118-120,466` and `install-common.sh:1751-1756,1809-1811` |
+| Mesa patches **not** applied | `patches/mesa/0212` (RT TLAS tuning, main-only), `0213`/`0214` (coopmat 16x8x16), `0215` (iris fp16 for rusticl); `patches/subsumed/0205`, `0208`, `0211`, `0010` (now upstream `6442e344`), `0013` and backport `0003` (both in 26.3.2); `patches/rejected/0209`, `0210` | `docs/xess-xmx.md:23`, `docs/BEST-CONFIG.md:121` |
+| Kernel `xe` | 7.3.4-an02 (and 7.3.9-an01) plus `patches/kernel/` (25 patches; the 53 stable fixes Anatase now carries are in `patches/subsumed/kernel/`): correctness, shrinker, display. **No** frequency, GuC SLPC or power-sharing tuning | `patches/kernel/` |
 | Firmware | GuC 70.72.1, HuC 10.3.3, GSC 105.0.2.1397 (from the boot log) | — |
 | Runtime env | `~/.config/environment.d/50-xess-xmx.conf`: `VKD3D_DISABLE_EXTENSIONS=VK_EXT_descriptor_buffer,VK_EXT_descriptor_heap,VK_KHR_present_wait2`, `force_vk_vendor=0`, `CM_MAX_GRF=128`, `ANV_CM_HELPER=…` | `tools/xmx-write-env.sh`, `docs/xess-xmx.md` |
 | GPU clocks | gt0 (render) 450-2300 MHz, `power_profile=base`, no floor raised in games | `/sys/class/drm/card1/device/tile0/gt0/freq0/` |
@@ -624,3 +624,43 @@ now closes it.) Still open before shipping: a 128/192/256 sweep in Wukong and a 
 shader groups with the new default. Wukong's own Fossilize cache holds 14
 distinct compute shaders; 2 of them show 380 spills at every register budget (scratch arrays,
 not register pressure), so the threshold does not touch them.
+
+## 9. Mesa 26.3.2 and upstream's Xe3 commits (2026-12-17)
+
+The pin moved from 26.3.1 to **26.3.2** (`959338a3`, 2026-12-09). 26.3.2 already contains two of
+our patches, now in `patches/subsumed/`: `mesa-26.3/0013` (host-pointer import over 4 GiB,
+upstream `c52bc9a7`) and backport `0003` (`84ae673405bb`). Every other patch applies unchanged.
+
+New in `patches/mesa-26.3-backports/`, all from Mesa main. The gains are **upstream's own
+numbers** from the commit messages; none of them has been measured on this device yet:
+
+| file | commit | what | upstream's numbers |
+|---|---|---|---|
+| 0006 | `e6bfe863` | dispatch timeout counter 128 instead of 512 (as on Windows) | Xe3: Cyberpunk +1.3 %, RE4 +0.6 % |
+| 0007 | `8d3e437b` | Jay: minimum VRT size 96 GRFs | −0.83 % shader cycles |
+| 0008 | `61c51df9` | isl: CMF_R32 for R24_UNORM_X8 (depth compression) on Xe2+ | "significant" (no figures) |
+| 0009 | `21d4a606` | linear walk order for compute | PTL: Deep Rock +2.2 %, Hellblade 2 +2.1 %; fixes a Saints Row hang |
+| 0010 | `d47f8012` | walker direction Z instead of snake | BMG: RE Requiem +1.8 % |
+| 0011 | `8a65fc24` | correct URB size/entries for Xe3 | correctness |
+| 0012-0015 | `7bc7bd4e` `291265dc` `1e7aa9d8` `46be315a` | Jay latency tables, scheduler retries, Xe3 sampler latency 214 → 550 (this file's candidate #3) | +0.33 % on PTL |
+| 0016-0017 | `0273e5c9` `6442e344` | HPLOC for TLAS builds (+ its trace hook) | PTL: Dying Light +4.1 %, Diablo IV +4.0 %, Spider-Man +3.5 %, Witcher 3 +1.8 %, Cyberpunk +1.2 % |
+
+- `0014` needed a context-only rebase (26.3 has no `helper_reads` member next to the hunk); its
+  added and removed lines are identical to upstream's.
+- `0017` replaces our `mesa-26.3/0010`. Our version also dropped the 64-bit Morton keys for
+  TLAS builds; upstream keeps them (26.3.2's `hploc_internal.comp` reads `key64_id_pair`). So the
+  +12.7 % RT of section 1 was measured with 32-bit keys, and the shipped variant is upstream's.
+- Not taken: the throughput-based SIMD heuristic `beddded6` (conflicts in `jay_from_nir.c`, and it
+  replaces the VRT rule of section 8.2), the BVH encode series of MR 47532 (touches the code of
+  our `0011`), and the 16-bit RA and SEND-gather work (too large for a point release).
+
+**Checks.** The whole series applies to the 26.3.2 tarball after Anatase's `overrides.patch`, in
+build order. ANV builds with no errors in a Fedora 45 container; the first try caught the
+missing `as_hploc_build_internal` trace hook, hence `0016`. VK-GL-CTS 1.4.7.1 against that build
+through `VK_DRIVER_FILES` covered ray_tracing_pipeline.acceleration_structures,
+ray_query.acceleration_structures, compute, pipeline.monolithic.depth, glsl.texture_functions,
+texture.filtering.2d and subgroups.arithmetic.compute: 131,302 cases, 62,513 pass, 69,180 not
+supported, **4 fail**. No GPU hang or reset appeared in the kernel log. The 4 failures
+(`ray_tracing_pipeline.acceleration_structures.update.{traditional,sparse_binding}_structures.gpu.{normal,compact}.geometry_transform`)
+fail the same way on the installed 26.3.1 driver, so they are not caused by this update.
+Open: a Wukong/GravityMark A/B of the installed build against the 26.3.1 numbers of section 6.

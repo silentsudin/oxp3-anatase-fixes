@@ -30,7 +30,7 @@ much faster and you normally run the script only after an Anatase update.</small
 - Correct behaviour when toggling HDR while VRR is active.
 
 ### Performance
-- **Mesa 26.3.1 + performance patches**, rebuilt for the exact kernel/driver stack: faster mesh
+- **Mesa 26.3.2 + performance patches**, rebuilt for the exact kernel/driver stack: faster mesh
   shading, the ray-tracing TLAS builder patches (+12.7 % RT, measured), fewer driver ioctls per
   frame, and Intel's Jay shader compiler (33.8 % faster than the older brw backend on RT).
 - **The same Mesa in Flathub apps** (Horizon, Heroic, emulators on `org.freedesktop.Platform//26.08`):
@@ -49,7 +49,7 @@ much faster and you normally run the script only after an Anatase update.</small
 ### XeSS XMX (Arc matrix units)
 - Real **XeSS super resolution and frame generation on the XMX units** instead of the slow DP4a
   fallback, per game, in native Steam and Heroic.
-- The shipping Mesa 26.3.1 carries the CM kernel injection itself (upstream's `patches/mesa-26.3`
+- The shipping Mesa 26.3.2 carries the CM kernel injection itself (upstream's `patches/mesa-26.3`
   series), so XMX runs on the one driver: no second Mesa, no separate ICD.
 - Proton shim, compiler and kernel cache handled automatically; first launch compiles kernels once.
 
@@ -303,8 +303,8 @@ backed up and restored by `tools/oxp3-rollback.sh restore`. Details: [docs/ROLLB
 | Part | State | Fixes | How it is installed |
 |---|---|---|---|
 | Gamescope | working | PQ HDR on the internal SDC AMS881KB01 OLED with no black screens, real peak brightness and the HDR brightness slider; VRR frame-pacing fixes from gamescope 3.16.29/3.17.0 and 30-144 Hz modes, from patches/gamescope. | Anatase's gamescope rebuilt with patches/gamescope and installed into the writable /usr overlay (`./oxp3-install.sh`) |
-| Mesa | working | One driver for native, Steam and Flatpak: Mesa 26.3.1 (the stable branch) with the 26.3 backports, the perf patches that apply to it (patches/mesa 0200/0201/0206), the CM kernel injection (patches/mesa-26.3) and Anatase's overrides. The 27.0.0-devel build is retired, and no separate XMX ICD is selected. | Anatase's Mesa package rebuilt as 26.3.1 with the ordered 26.3 series (x86_64 + i686): installed into the /usr overlay and re-extracted at boot by oxp3-mesa-keep, and the same tree as the Flatpak GL extension (`./oxp3-install.sh`) |
-| XeSS XMX | working | XeSS SR/FG on the Arc XMX units instead of DP4a for native Steam and Heroic. The CM kernel injection is compiled into the one production Mesa (26.3.1, patches/mesa-26.3), so there is no separate driver and no VK_DRIVER_FILES override any more; the package shim, ControlLib and IGC compiler are installed per game. Flatpak Steam has its own deployment (docs/hw/flatpak-xmx.md). | shim/ControlLib/IGC staged and per-game environment written; the CM driver is the installed Mesa, so no per-game ICD is selected (`./oxp3-install.sh (hardware step runs tools/oxp3-hw-install.sh --xmx)`) |
+| Mesa | working | One driver for native, Steam and Flatpak: Mesa 26.3.2 (the stable branch) with the 26.3 backports (including upstream main's Xe3 performance commits), the perf patches that apply to it (patches/mesa 0200/0201/0206), the CM kernel injection (patches/mesa-26.3) and Anatase's overrides. The 27.0.0-devel build is retired, and no separate XMX ICD is selected. | Anatase's Mesa package rebuilt as 26.3.2 with the ordered 26.3 series (x86_64 + i686): installed into the /usr overlay and re-extracted at boot by oxp3-mesa-keep, and the same tree as the Flatpak GL extension (`./oxp3-install.sh`) |
+| XeSS XMX | working | XeSS SR/FG on the Arc XMX units instead of DP4a for native Steam and Heroic. The CM kernel injection is compiled into the one production Mesa (26.3.2, patches/mesa-26.3), so there is no separate driver and no VK_DRIVER_FILES override any more; the package shim, ControlLib and IGC compiler are installed per game. Flatpak Steam has its own deployment (docs/hw/flatpak-xmx.md). | shim/ControlLib/IGC staged and per-game environment written; the CM driver is the installed Mesa, so no per-game ICD is selected (`./oxp3-install.sh (hardware step runs tools/oxp3-hw-install.sh --xmx)`) |
 | MangoHud | working | CPU power, GPU power and VRAM in the Gamemode overlay on Intel iGPUs. | Anatase's MangoHud rebuilt with patches/mangohud, same overlay (`./oxp3-install.sh`) |
 | Kernel modules | working | xe (VBT VS/PE-O backport, resume out-of-memory fix, IBC v3 on PTL, eDP HDR switches, PCON VRR, no buffer eviction on s2idle, GT-reset timeout fix) plus iwlwifi/iwlmld and btintel/btintel_pcie fixes, built for the installed kernel (7.3.4 and 7.3.9) and layered as kmod-oxp3; the stable fixes Anatase now carries itself are in patches/subsumed/kernel. | built for the installed kernel, signed with your MOK, layered as kmod-oxp3 with a regenerated initramfs (`./oxp3-install.sh`) |
 | Firmware | working | Display DMC v2.20 (v2.36 caps VRR near 74 fps), Bluetooth 24.80 and CPU microcode 0x11c, layered in /usr/lib/firmware/updates. | layered as oxp3-firmware together with the modules, in /usr/lib/firmware/updates (`./oxp3-install.sh`) |

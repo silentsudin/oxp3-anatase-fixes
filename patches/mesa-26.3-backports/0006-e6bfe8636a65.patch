@@ -1,0 +1,38 @@
+From e6bfe8636a65bfefb98c8cb3daaa3ae73f567a9c Mon Sep 17 00:00:00 2001
+From: Sagar Ghuge <sagar.ghuge@intel.com>
+Date: Fri, 21 Aug 2026 12:48:41 -0700
+Subject: [PATCH] anv: Set dispatch timeout counter to 128 instead of 512
+
+Keep aligned with windows driver setting.
+
+Perf improvement on Xe3:
+   Shadow of the Tomb Raider: +0.32%
+   A Plague Tale            : +0.36%
+   Cyberpunk 2077           : +1.3%
+   Resident Evil 4          : +0.6%
+   Returnal                 : +0.25%
+   Witcher3                 : +0.41%
+
+Signed-off-by: Sagar Ghuge <sagar.ghuge@intel.com>
+Reviewed-by: Lionel Landwerlin <lionel.g.landwerlin@intel.com>
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/43935>
+---
+ src/intel/vulkan/anv_drirc_gen.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/intel/vulkan/anv_drirc_gen.py b/src/intel/vulkan/anv_drirc_gen.py
+index ff5b914a..3ed6d90d 100644
+--- a/src/intel/vulkan/anv_drirc_gen.py
++++ b/src/intel/vulkan/anv_drirc_gen.py
+@@ -266,7 +266,7 @@ def declare_options(android_version):
+         B("anv_dynamic_stack_id_control", False,
+           "Enable Xe3 dynamic StackID control for ray tracing dispatches",
+           c_name="dynamic_stack_id_control"),
+-        E("anv_rt_dispatch_timeout", 512, 64, 4096,
++        E("anv_rt_dispatch_timeout", 128, 64, 4096,
+           [EV(64,    "64 clocks"),
+            EV(128,   "128 clocks"),
+            EV(192,   "192 clocks"),
+-- 
+2.56.0
+

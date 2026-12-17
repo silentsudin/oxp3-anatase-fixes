@@ -1,0 +1,51 @@
+From 61c51df9ddda3ef2c06cabb9b7472c0e40546c90 Mon Sep 17 00:00:00 2001
+From: Casey Bowman <casey.g.bowman@intel.com>
+Date: Mon, 7 Dec 2026 14:59:43 -0800
+Subject: [PATCH] isl: use CMF_R32 for R24_UNORM_X8_TYPELESS on Xe2+
+
+Bspec 63919 specifies R24_UNORM_X8_TYPELESS to use CMF_R8 compression format.
+However, during testing of CMF_R32 compression format, many workloads
+displayed a significant performance boost.
+
+This also aligns with Intel's gmmlib (https://github.com/intel/gmmlib),
+where the R24_UNORM_X8_TYPELESS format uses GMM_XE2_UNIFIED_COMP_FORMAT_R32U1
+compression format.
+
+Reviewed-by: Lionel Landwerlin <lionel.g.landwerlin@intel.com>
+Reviewed-by: Kenneth Graunke <kenneth@whitecape.org>
+Reviewed-by: Michael Cheng <michael.cheng@intel.com>
+Signed-off-by: Casey Bowman <casey.g.bowman@intel.com>
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/47228>
+---
+ src/intel/isl/isl_genX_helpers.h | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/src/intel/isl/isl_genX_helpers.h b/src/intel/isl/isl_genX_helpers.h
+index 74951fe1..42ae0139 100644
+--- a/src/intel/isl/isl_genX_helpers.h
++++ b/src/intel/isl/isl_genX_helpers.h
+@@ -227,7 +227,6 @@ isl_get_render_compression_format(enum isl_format format)
+    case ISL_FORMAT_R8_SNORM:
+    case ISL_FORMAT_R8_SINT:
+    case ISL_FORMAT_A8_UNORM:
+-   case ISL_FORMAT_R24_UNORM_X8_TYPELESS:
+       return CMF_R8;
+    case ISL_FORMAT_R8G8_UNORM:
+    case ISL_FORMAT_R8G8_UINT:
+@@ -290,6 +289,13 @@ isl_get_render_compression_format(enum isl_format format)
+    case ISL_FORMAT_R32_UINT:
+    case ISL_FORMAT_R32_SNORM:
+    case ISL_FORMAT_R32_SINT:
++   /* Testing showed that R24 depth performed better with R32 format for CMF,
++    * contradicting the defined value for R24 depth in Bspec 63919.
++    * This format also aligns with Intel gmmlib:
++    * https://github.com/intel/gmmlib/blob/9aa48bdf86c3f482f28d9f9d747b93629a95d750/Source/GmmLib/inc/External/Common/GmmFormatTable.h#L259
++    * https://github.com/intel/gmmlib/blob/9aa48bdf86c3f482f28d9f9d747b93629a95d750/Source/GmmLib/inc/External/Common/GmmPlatformExt.h#L166-L170
++    */
++   case ISL_FORMAT_R24_UNORM_X8_TYPELESS:
+    case ISL_FORMAT_R32_FLOAT:
+       return CMF_R32;
+    case ISL_FORMAT_R32G32_UNORM:
+-- 
+2.56.0
+

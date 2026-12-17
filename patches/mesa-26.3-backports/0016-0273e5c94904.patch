@@ -1,0 +1,40 @@
+From 0273e5c94904047c1231f4d29b5541b4cde6c5b0 Mon Sep 17 00:00:00 2001
+From: Sagar Ghuge <sagar.ghuge@intel.com>
+Date: Mon, 5 Jan 2026 10:12:08 -0800
+Subject: [PATCH] intel/ds: Add hploc build stage
+
+Signed-off-by: Sagar Ghuge <sagar.ghuge@intel.com>
+Acked-by: Felix DeGrood <felix.j.degrood@intel.com>
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/39164>
+---
+ src/intel/ds/intel_driver_ds.cc   | 1 +
+ src/intel/ds/intel_tracepoints.py | 1 +
+ 2 files changed, 2 insertions(+)
+
+diff --git a/src/intel/ds/intel_driver_ds.cc b/src/intel/ds/intel_driver_ds.cc
+index bde212c5..9a61a604 100644
+--- a/src/intel/ds/intel_driver_ds.cc
++++ b/src/intel/ds/intel_driver_ds.cc
+@@ -638,6 +638,7 @@ CREATE_DUAL_EVENT_CALLBACK(as_morton_sort, INTEL_DS_QUEUE_STAGE_AS)
+ CREATE_DUAL_EVENT_CALLBACK(as_lbvh_main, INTEL_DS_QUEUE_STAGE_AS)
+ CREATE_DUAL_EVENT_CALLBACK(as_lbvh_generate_ir, INTEL_DS_QUEUE_STAGE_AS)
+ CREATE_DUAL_EVENT_CALLBACK(as_ploc_build_internal, INTEL_DS_QUEUE_STAGE_AS)
++CREATE_DUAL_EVENT_CALLBACK(as_hploc_build_internal, INTEL_DS_QUEUE_STAGE_AS)
+ CREATE_DUAL_EVENT_CALLBACK(as_encode, INTEL_DS_QUEUE_STAGE_AS)
+ CREATE_DUAL_EVENT_CALLBACK(as_init_header, INTEL_DS_QUEUE_STAGE_AS)
+ CREATE_DUAL_EVENT_CALLBACK(as_update, INTEL_DS_QUEUE_STAGE_AS)
+diff --git a/src/intel/ds/intel_tracepoints.py b/src/intel/ds/intel_tracepoints.py
+index 003dcaf3..02853623 100644
+--- a/src/intel/ds/intel_tracepoints.py
++++ b/src/intel/ds/intel_tracepoints.py
+@@ -263,6 +263,7 @@ def define_tracepoints(args):
+     begin_end_tp('as_lbvh_main', repeat_last=True)
+     begin_end_tp('as_lbvh_generate_ir', repeat_last=True)
+     begin_end_tp('as_ploc_build_internal', repeat_last=True)
++    begin_end_tp('as_hploc_build_internal', repeat_last=True)
+     begin_end_tp('as_encode', repeat_last=True,
+                   tp_args=[Arg(type='uint32_t', var='build_flags', c_format='%x')])
+     begin_end_tp('as_init_header', repeat_last=True,
+-- 
+2.56.0
+

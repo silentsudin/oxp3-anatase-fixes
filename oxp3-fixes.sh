@@ -100,8 +100,8 @@ source "$install_common_lib"
 # ---------------------------------------------------------------------------------------------
 # Kept local: build_mesa()/mesa_rpms() are the RPM pipeline that makes this script different
 # from oxp3-fixes-fast.sh (podman/meson), so they are not part of tools/lib/install-common.sh.
-MESA_COMMIT=fec8830e9c94b1d67f3d8469467d5529fb2978cd     # Mesa tag mesa-26.3.1, 2026-11-18
-MESA_VERSION="26.3.1"                                     # the stable branch: devel is retired
+MESA_COMMIT=959338a325b2ef29977b68cd67fd34df39a97093     # Mesa tag mesa-26.3.2, 2026-12-09
+MESA_VERSION="26.3.2"                                     # the stable branch: devel is retired
 MESA_URL=https://gitlab.freedesktop.org/mesa/mesa/-/archive/$MESA_COMMIT/mesa-$MESA_COMMIT.tar.gz
 # i686 -devel packages the 32-bit build needs beyond the container's (dnf builddep is x86_64 only)
 MESA_I686_DEVEL="llvm-devel.i686 clang-devel.i686 spirv-llvm-translator-devel.i686 spirv-tools-devel.i686

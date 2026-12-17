@@ -1,0 +1,194 @@
+From 21d4a6062035e3802731e5bb3946fbcf089916b5 Mon Sep 17 00:00:00 2001
+From: Jhanani Thiagarajan <jhanani.thiagarajan@intel.com>
+Date: Tue, 27 Oct 2026 20:10:32 +0000
+Subject: [PATCH] anv: Force linear walk order for compute shader
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+A compute shader in Saints Row (vkd3d-proton, DX12) does an
+in-place exclusive prefix sum over 12 SLM slots with no
+barrier inside the scan. That is only correct if invocations
+with LocalInvocationIndex 0–11 all run in the same hardware
+thread (SIMD32). Jay's compute invocations are not laid out
+x-walkorder, so indices 8–11 land in the second hardware
+thread. The two threads then race on the SLM slots, the
+prefix offsets get corrupted, a later loop never terminates,
+and the GPU hangs. Setting walkorder to liner would fix the
+issue in Saints Row.
+
+Performance (PTL, relative to before) on run_41068254522:
+  DeepRockGalactic-trace-dx12-1080p-high-n=9600   102.22%
+  Hellblade2-trace-dx12-1080p-high-n=880          102.08%
+
+Reviewed-by: Lionel Landwerlin <lionel.g.landwerlin@intel.com>
+Assisted-by: LLM
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/45894>
+---
+ src/intel/vulkan/00-anv-defaults.conf | 10 ++++++++++
+ src/intel/vulkan/anv_drirc_gen.py     | 11 +++++++++++
+ src/intel/vulkan/anv_private.h        | 17 +++++++++++++++++
+ src/intel/vulkan/genX_shader.c        | 11 +++++++----
+ src/intel/vulkan/genX_simple_shader.c | 18 +++++++++++++-----
+ 5 files changed, 58 insertions(+), 9 deletions(-)
+
+diff --git a/src/intel/vulkan/00-anv-defaults.conf b/src/intel/vulkan/00-anv-defaults.conf
+index bd867b1d..708189ba 100644
+--- a/src/intel/vulkan/00-anv-defaults.conf
++++ b/src/intel/vulkan/00-anv-defaults.conf
+@@ -66,6 +66,16 @@
+         <application name="Valheim" executable="valheim.x86_64">
+             <option name="limit_trig_input_range" value="true" />
+         </application>
++        <!-- Fixes an App bug for saints row -->
++        <application name="Saints Row" executable="game_release.exe">
++            <option name="anv_force_preferred_walk_order" value="1" />
++        </application>
++        <application name="Deep Rock Galactic" executable="FSD-Win64-Shipping.exe">
++            <option name="anv_force_preferred_walk_order" value="1" />
++        </application>
++        <application name="Hellblade II" executable="Hellblade2-Win64-Shipping.exe">
++            <option name="anv_force_preferred_walk_order" value="1" />
++        </application>
+         <application name="Cyberpunk 2077" executable="Cyberpunk2077.exe">
+             <!--
+             Cyberpunk 2077 uses a watchdog thread to terminate
+diff --git a/src/intel/vulkan/anv_drirc_gen.py b/src/intel/vulkan/anv_drirc_gen.py
+index 3a38d214..0e1d47d9 100644
+--- a/src/intel/vulkan/anv_drirc_gen.py
++++ b/src/intel/vulkan/anv_drirc_gen.py
+@@ -282,6 +282,17 @@ def declare_options(android_version):
+         I("anv_rt_tile_y", 0, 0, 64,
+           "Ray tracing dispatch tile height (0 for automatic)",
+           c_name="rt_tile_y"),
++        E("anv_force_preferred_walk_order", 0, 0, 6,
++          [EV(0, "use the compiled default walk order"),
++           EV(1, "force XYZ (linear) walk order"),
++           EV(2, "force XZY walk order"),
++           EV(3, "force YXZ walk order"),
++           EV(4, "force YZX walk order"),
++           EV(5, "force ZXY walk order"),
++           EV(6, "force ZYX walk order")],
++          "Force preferred walk order for compute shader invocations "
++          "(enum intel_compute_walk_order value + 1, 0 = compiled default)",
++          c_name="force_preferred_walk_order"),
+     ]
+ 
+     feature_options = [
+diff --git a/src/intel/vulkan/anv_private.h b/src/intel/vulkan/anv_private.h
+index 363f705e..48305300 100644
+--- a/src/intel/vulkan/anv_private.h
++++ b/src/intel/vulkan/anv_private.h
+@@ -209,6 +209,23 @@ align_down_npot_u64(uint64_t v, uint64_t a)
+    return v - (v % a);
+ }
+ 
++/*
++ * The DRIRC value anv_force_preferred_walk_order is an
++ * enum intel_compute_walk_order value + 1, so that 0 can mean "not set,
++ * use the compiled walk order".
++ *
++ * Returns the default walk_order when the DRIRC value is 0 (not set).
++ */
++static inline enum intel_compute_walk_order
++anv_compute_walk_order(unsigned force_preferred_walk_order, enum intel_compute_walk_order walk_order)
++{
++   if (force_preferred_walk_order == 0)
++      return walk_order;
++
++   assert(force_preferred_walk_order <= INTEL_WALK_ORDER_ZYX + 1);
++   return (enum intel_compute_walk_order)(force_preferred_walk_order - 1);
++}
++
+ static inline union isl_color_value
+ vk_to_isl_color(VkClearColorValue color)
+ {
+diff --git a/src/intel/vulkan/genX_shader.c b/src/intel/vulkan/genX_shader.c
+index 3ce05a18..868f6b14 100644
+--- a/src/intel/vulkan/genX_shader.c
++++ b/src/intel/vulkan/genX_shader.c
+@@ -1148,6 +1148,9 @@ emit_cs_shader(struct anv_batch *batch,
+       get_shader_cs_prog_data(shader);
+    const struct intel_cs_dispatch_info dispatch =
+       brw_cs_get_dispatch_info(devinfo, cs_prog_data, NULL);
++   UNUSED const enum intel_compute_walk_order walk_order =
++      anv_compute_walk_order(device->physical->drirc.perf.force_preferred_walk_order,
++                             cs_prog_data->walk_order);
+ 
+    if (GFX_VERx10 >= 350 && device->physical->uses_efficient_64bit) {
+ #if GFX_VERx10 >= 350
+@@ -1173,8 +1176,8 @@ emit_cs_shader(struct anv_batch *batch,
+          .GenerateLocalID        = cs_prog_data->generate_local_id != 0,
+          .EmitLocal              = cs_prog_data->generate_local_id,
+          .EmitInlineParameter    = true,
+-         .WalkOrder              = cs_prog_data->walk_order,
+-         .TileLayout             = cs_prog_data->walk_order == INTEL_WALK_ORDER_YXZ ?
++         .WalkOrder              = walk_order,
++         .TileLayout             = walk_order == INTEL_WALK_ORDER_YXZ ?
+                                    TL_TileY32bpe : TL_Linear,
+          .DispatchWalkOrder      = cs_prog_data->uses_sampler ? DWO_Morton2x2XYWalk : DWO_LinearWalk,
+          .ThreadGroupBatchSize   = cs_prog_data->uses_sampler ? TGBS_TG_BATCH_4 : TGBS_TG_BATCH_1,
+@@ -1225,8 +1228,8 @@ emit_cs_shader(struct anv_batch *batch,
+          .MessageSIMD                    = dispatch.simd_size / 16,
+          .GenerateLocalID                = cs_prog_data->generate_local_id != 0,
+          .EmitLocal                      = cs_prog_data->generate_local_id,
+-         .WalkOrder                      = cs_prog_data->walk_order,
+-         .TileLayout                     = cs_prog_data->walk_order == INTEL_WALK_ORDER_YXZ ?
++         .WalkOrder                      = walk_order,
++         .TileLayout                     = walk_order == INTEL_WALK_ORDER_YXZ ?
+          TileY32bpe : Linear,
+          .LocalXMaximum                  = cs_prog_data->local_size[0] - 1,
+          .LocalYMaximum                  = cs_prog_data->local_size[1] - 1,
+diff --git a/src/intel/vulkan/genX_simple_shader.c b/src/intel/vulkan/genX_simple_shader.c
+index ec762bac..1be5f6b6 100644
+--- a/src/intel/vulkan/genX_simple_shader.c
++++ b/src/intel/vulkan/genX_simple_shader.c
+@@ -595,6 +595,10 @@ genX(emit_simple_shader_dispatch)(struct anv_simple_shader *state,
+                                                   &z_pass_async_compute_thread_limit,
+                                                   &np_z_async_throttle_settings);
+ 
++         const enum intel_compute_walk_order walk_order =
++            anv_compute_walk_order(device->physical->drirc.perf.force_preferred_walk_order,
++                                   prog_data->walk_order);
++
+          struct GENX(COMPUTE_WALKER_BODY_2) body = {
+             .MaximumNumberofThreads    = device->info->max_cs_threads * device->info->subslice_total,
+             .StackIDControl            = genX(compute_walker2_get_stack_id_control_value)(device),
+@@ -603,8 +607,8 @@ genX(emit_simple_shader_dispatch)(struct anv_simple_shader *state,
+             .GenerateLocalID           = prog_data->generate_local_id != 0,
+             .EmitLocal                 = prog_data->generate_local_id,
+             .EmitInlineParameter       = true,
+-            .WalkOrder                 = prog_data->walk_order,
+-            .TileLayout                = prog_data->walk_order == INTEL_WALK_ORDER_YXZ ?
++            .WalkOrder                 = walk_order,
++            .TileLayout                = walk_order == INTEL_WALK_ORDER_YXZ ?
+                                          TileY32bpe : Linear,
+             .StatCountDisable          = true,
+             .DispatchWalkOrder         = prog_data->uses_sampler ? DWO_Morton2x2XYWalk : DWO_LinearWalk,
+@@ -680,6 +684,10 @@ genX(emit_simple_shader_dispatch)(struct anv_simple_shader *state,
+             }
+          }
+ 
++         const enum intel_compute_walk_order walk_order =
++            anv_compute_walk_order(device->physical->drirc.perf.force_preferred_walk_order,
++                                   prog_data->walk_order);
++
+          struct GENX(COMPUTE_WALKER_BODY) body = {
+             .SIMDSize                       = dispatch.simd_size / 16,
+             .MessageSIMD                    = dispatch.simd_size / 16,
+@@ -694,9 +702,9 @@ genX(emit_simple_shader_dispatch)(struct anv_simple_shader *state,
+             .PostSync.MOCS                  = anv_mocs(device, NULL, 0),
+             .GenerateLocalID                = prog_data->generate_local_id != 0,
+             .EmitLocal                      = prog_data->generate_local_id,
+-            .WalkOrder                      = prog_data->walk_order,
+-            .TileLayout = prog_data->walk_order == INTEL_WALK_ORDER_YXZ ?
+-            TileY32bpe : Linear,
++            .WalkOrder                      = walk_order,
++            .TileLayout                     = walk_order == INTEL_WALK_ORDER_YXZ ?
++                                              TileY32bpe : Linear,
+ 
+             .InterfaceDescriptor = (struct GENX(INTERFACE_DESCRIPTOR_DATA)) {
+                .KernelStartPointer                = state->kernel->kernel.offset +
+-- 
+2.56.0
+

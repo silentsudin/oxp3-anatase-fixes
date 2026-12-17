@@ -1,0 +1,41 @@
+From 8a65fc24ade3bb5d595f572a2a900b698c11fc56 Mon Sep 17 00:00:00 2001
+From: Sagar Ghuge <sagar.ghuge@intel.com>
+Date: Thu, 21 Sep 2023 21:58:31 -0700
+Subject: [PATCH] intel/devinfo: Use correct URB size for XE3
+
+For now, let's use the URB size for the device config with 1 slice and
+also populate the correct number entries supported by each shader stage.
+
+Reviewed-by: Jordan Justen <jordan.l.justen@intel.com>
+Signed-off-by: Sagar Ghuge <sagar.ghuge@intel.com>
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46160>
+---
+ src/intel/dev/intel_device_info.c | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/src/intel/dev/intel_device_info.c b/src/intel/dev/intel_device_info.c
+index 492011ee..a096cc16 100644
+--- a/src/intel/dev/intel_device_info.c
++++ b/src/intel/dev/intel_device_info.c
+@@ -1224,7 +1224,17 @@ static const struct intel_device_info intel_device_info_lnl = {
+    .verx10 = 300
+ 
+ #define XE3_URB_MIN_MAX_ENTRIES                                 \
+-   XE2_URB_MIN_MAX_ENTRIES
++   XE2_URB_MIN_MAX_ENTRIES,                                     \
++   /* Use URB size for device config with 1 slice. */           \
++   .urb.size = 600,                                             \
++   .urb.max_entries = {                                         \
++      [MESA_SHADER_VERTEX]    = 5888, /* BSpec 47134 */         \
++      [MESA_SHADER_TESS_CTRL] = 1548, /* BSpec 47131 */         \
++      [MESA_SHADER_TESS_EVAL] = 4480, /* BSpec 47129 */         \
++      [MESA_SHADER_GEOMETRY]  = 1952, /* BSpec 47130 */         \
++      [MESA_SHADER_TASK]      = 1548, /* BSpec 56267 */         \
++      [MESA_SHADER_MESH]      = 1952, /* BSpec 56266 */         \
++   }
+ 
+ #define XE3_PLACEHOLDER_THREADS_AND_URB                         \
+    XEHP_PLACEHOLDER_THREADS_AND_URB,                            \
+-- 
+2.56.0
+

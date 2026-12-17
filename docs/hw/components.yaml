@@ -77,7 +77,7 @@ components:
     state: working
     group: driver-stack
     headline: true
-    summary: "One driver for native, Steam and Flatpak: Mesa 26.3.1 (the stable branch) with the 26.3 backports, the perf patches that apply to it (patches/mesa 0200/0201/0206), the CM kernel injection (patches/mesa-26.3) and Anatase's overrides. The 27.0.0-devel build is retired, and no separate XMX ICD is selected."
+    summary: "One driver for native, Steam and Flatpak: Mesa 26.3.2 (the stable branch) with the 26.3 backports (including upstream main's Xe3 performance commits), the perf patches that apply to it (patches/mesa 0200/0201/0206), the CM kernel injection (patches/mesa-26.3) and Anatase's overrides. The 27.0.0-devel build is retired, and no separate XMX ICD is selected."
     implementation:
       - patches/mesa
       - patches/mesa-26.3
@@ -87,7 +87,7 @@ components:
     doc: docs/BEST-CONFIG.md
     root_required: "yes"
     install:
-      summary: "Anatase's Mesa package rebuilt as 26.3.1 with the ordered 26.3 series (x86_64 + i686): installed into the /usr overlay and re-extracted at boot by oxp3-mesa-keep, and the same tree as the Flatpak GL extension"
+      summary: "Anatase's Mesa package rebuilt as 26.3.2 with the ordered 26.3 series (x86_64 + i686): installed into the /usr overlay and re-extracted at boot by oxp3-mesa-keep, and the same tree as the Flatpak GL extension"
       entrypoint: "./oxp3-install.sh"
     verify:
       - id: gfx.gamescope
@@ -111,7 +111,7 @@ components:
     state: working
     group: driver-stack
     headline: true
-    summary: "XeSS SR/FG on the Arc XMX units instead of DP4a for native Steam and Heroic. The CM kernel injection is compiled into the one production Mesa (26.3.1, patches/mesa-26.3), so there is no separate driver and no VK_DRIVER_FILES override any more; the package shim, ControlLib and IGC compiler are installed per game. Flatpak Steam has its own deployment (docs/hw/flatpak-xmx.md)."
+    summary: "XeSS SR/FG on the Arc XMX units instead of DP4a for native Steam and Heroic. The CM kernel injection is compiled into the one production Mesa (26.3.2, patches/mesa-26.3), so there is no separate driver and no VK_DRIVER_FILES override any more; the package shim, ControlLib and IGC compiler are installed per game. Flatpak Steam has its own deployment (docs/hw/flatpak-xmx.md)."
     implementation:
       - patches/mesa-26.3
       - tools/build-xmx-driver-263.sh

@@ -1,0 +1,115 @@
+From 291265dc08a4df12f7561755f0929c88af1cc674 Mon Sep 17 00:00:00 2001
+From: Michael Cheng <michael.cheng@intel.com>
+Date: Sat, 14 Nov 2026 10:50:57 -0800
+Subject: [PATCH] jay/schedule: extend the post-spill aggression ladder
+
+In preparation for tuning latencies per platform, make the pressure
+retry usable with large latency values.
+
+The retry places the ready instruction with the lowest score:
+
+   score = pressure + aggression * delay
+
+where pressue is the change in live registers and delay is the stall in
+cycles that the placement would cause. It tries aggression values from
+20 down to 2 until it can order the whole block without exceeding the
+register limit.
+
+The delay comes from the latency table, but pressure does not. A larger
+latency therefore makes delay term count for more at every aggression
+value. On high-pressure blocks, the retry can then fail to fit the
+register limit even at aggression 2, and the bloc keeps its
+pressure-only order.
+
+Extend the ladder below 2, down to 1/8, using weights in eighths. The
+lower steps weigh pressure more heavily, so the retry can fit register
+limit on blocks where aggression 2 does not.
+
+Fossil stats at the current 214-cycle sampler latency:
+
+PTL:
+   SIMD16:
+      Totals from 813 (0.73% of 111082) affected shaders:
+      Instrs: 2273259 -> 2279809 (+0.29%); split: -0.33%, +0.62%
+      CodeSize: 27474008 -> 27598584 (+0.45%); split: -0.40%, +0.85%
+      Cycle count: 2459126486 -> 2468104022 (+0.37%); split: -0.10%, +0.47%
+
+   SIMD32:
+      Totals from 965 (1.96% of 49186) affected shaders:
+      Instrs: 508873 -> 511281 (+0.47%); split: -0.29%, +0.76%
+      CodeSize: 6598656 -> 6641760 (+0.65%); split: -0.35%, +1.00%
+      Cycle count: 35008758 -> 34684308 (-0.93%); split: -2.72%, +1.79%
+
+BMG:
+   SIMD16:
+      Totals from 651 (0.62% of 105077) affected shaders:
+      Instrs: 1821481 -> 1819497 (-0.11%); split: -0.69%, +0.58%
+      CodeSize: 21912640 -> 21909536 (-0.01%); split: -0.79%, +0.78%
+      Cycle count: 31476766 -> 30985069 (-1.56%); split: -2.17%, +0.61%
+
+   SIMD32:
+      Totals from 690 (1.27% of 54537) affected shaders:
+      Instrs: 570798 -> 572658 (+0.33%); split: -0.32%, +0.65%
+      CodeSize: 7473968 -> 7504352 (+0.41%); split: -0.38%, +0.79%
+      Cycle count: 30066183 -> 29478534 (-1.95%); split: -2.30%, +0.35%
+
+Signed-off-by: Michael Cheng <michael.cheng@intel.com>
+Assisted-by: LLM
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46526>
+---
+ src/intel/compiler/jay/jay_schedule.c | 15 +++++++++++----
+ 1 file changed, 11 insertions(+), 4 deletions(-)
+
+diff --git a/src/intel/compiler/jay/jay_schedule.c b/src/intel/compiler/jay/jay_schedule.c
+index a56c0abb..c4fc87e7 100644
+--- a/src/intel/compiler/jay/jay_schedule.c
++++ b/src/intel/compiler/jay/jay_schedule.c
+@@ -46,6 +46,9 @@
+ #include "jay_opcodes.h"
+ #include "jay_private.h"
+ 
++/* Aggression is stored in units of 1/AGGRESSION_SCALE. */
++#define AGGRESSION_SCALE 8
++
+ /* Bitfield describing a scheduler policy */
+ enum sched_mode {
+    BACKWARD = 0x1, /* Forward if unset */
+@@ -90,7 +93,7 @@ struct sched_ctx {
+ 
+    /* For pressure-informed latency scheduling, a parameter controlling how
+     * aggressive we are. Higher reduces latency more while costing more
+-    * pressure.
++    * pressure. Fixed-point, see AGGRESSION_SCALE.
+     */
+    unsigned aggression;
+ 
+@@ -343,6 +346,7 @@ choose_inst(struct sched_ctx *s, enum sched_mode mode)
+ 
+    if (s->phase > EARLY && (mode & PRESSURE)) {
+       latency_weight = s->aggression;
++      pressure_weight = AGGRESSION_SCALE;
+    }
+ 
+    int32_t min_score = INT32_MAX;
+@@ -687,12 +691,15 @@ pass(jay_function *f)
+           * less aggressively in the hopes of getting /something/ successful.
+           */
+          if (fwd != SUCCESS && bw == FAIL_PRESSURE) {
+-            sctx.aggression = 20;
++            /* 20 down to 2 in steps of 2, then 1.5, 1, 1/2, 1/4, 1/8 */
++            static const uint8_t ladder[] = { 160, 144, 128, 112, 96,
++                                              80,  64,  48,  32,  16,
++                                              12,  8,   4,   2,   1 };
+ 
+-            while (sctx.aggression > 0 && bw == FAIL_PRESSURE) {
++            for (unsigned i = 0; i < ARRAY_SIZE(ladder) && bw != SUCCESS; i++) {
++               sctx.aggression = ladder[i];
+                bw = schedule_block(block, &sctx, memctx,
+                                    BACKWARD | PRESSURE | LATENCY);
+-               sctx.aggression -= 2;
+             }
+          }
+       } else {
+-- 
+2.56.0
+

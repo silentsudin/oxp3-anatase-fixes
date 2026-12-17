@@ -1,0 +1,139 @@
+From 1e7aa9d8818212bcb59684611f8b6a15c983981d Mon Sep 17 00:00:00 2001
+From: Michael Cheng <michael.cheng@intel.com>
+Date: Sat, 14 Nov 2026 10:50:57 -0800
+Subject: [PATCH] jay/schedule: try headroom after low-aggression retries
+
+When the aggression search fails or succeeds at one or below, try
+pressure-aware schedules using per-file register headroom. Apply
+only schedules that fit and improve the current latency estimate.
+
+Fossil stats at the current 214-cycle sampler latency:
+
+PTL:
+   SIMD16:
+      Totals from 1226 (1.10% of 111082) affected shaders:
+      Instrs: 2053771 -> 2070861 (+0.83%); split: -0.27%, +1.11%
+      CodeSize: 22652488 -> 22958952 (+1.35%); split: -0.19%, +1.54%
+      Cycle count: 88868534 -> 84426150 (-5.00%); split: -5.12%, +0.12%
+
+   SIMD32:
+      Totals from 789 (1.60% of 49186) affected shaders:
+      Instrs: 404917 -> 416397 (+2.84%); split: -0.19%, +3.02%
+      CodeSize: 5247296 -> 5382528 (+2.58%); split: -0.20%, +2.78%
+      Cycle count: 7356153 -> 6431084 (-12.58%); split: -13.03%, +0.46%
+
+BMG:
+   SIMD16:
+      Totals from 1229 (1.17% of 105077) affected shaders:
+      Instrs: 2375368 -> 2387757 (+0.52%); split: -0.21%, +0.73%
+      CodeSize: 26497120 -> 26734400 (+0.90%); split: -0.14%, +1.04%
+      Cycle count: 50321668 -> 49075916 (-2.48%); split: -4.16%, +1.69%
+
+   SIMD32:
+      Totals from 752 (1.38% of 54537) affected shaders:
+      Instrs: 684748 -> 689226 (+0.65%); split: -0.16%, +0.81%
+      CodeSize: 8920144 -> 8977632 (+0.64%); split: -0.24%, +0.89%
+      Cycle count: 489615869 -> 496038912 (+1.31%); split: -0.17%, +1.48%
+
+Signed-off-by: Michael Cheng <michael.cheng@intel.com>
+Assisted-by: LLM
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46526>
+
+[oxp3: rebased onto 26.3.2; only the sched_ctx context differs (26.3 has no helper_reads member)]
+---
+  src/intel/compiler/jay/jay_schedule.c | 40 +++++++++++++++++++++++++++++------
+  1 file changed, 34 insertions(+), 6 deletions(-)
+
+diff --git a/src/intel/compiler/jay/jay_schedule.c b/src/intel/compiler/jay/jay_schedule.c
+index 1f0e9c1..ba7d544 100644
+--- a/src/intel/compiler/jay/jay_schedule.c
++++ b/src/intel/compiler/jay/jay_schedule.c
+@@ -96,6 +96,10 @@ struct sched_ctx {
+     * pressure. Fixed-point, see AGGRESSION_SCALE.
+     */
+    unsigned aggression;
++   /* Register headroom for the pressure-versus-latency rule. */
++   unsigned headroom;
++   /* Select the headroom rule instead of fixed-point aggression. */
++   bool use_headroom;
+ 
+    /* Pooled allocations used for DAG construction */
+    union {
+@@ -248,6 +252,16 @@ weighted_demand(struct sched_ctx *ctx, signed *demands)
+           (demands[UGPR] + demands[FLAG]);
+ }
+ 
++static bool
++near_register_limit(struct sched_ctx *s, unsigned headroom)
++{
++   jay_shader *shader = s->func->shader;
++
++   return s->demand[GPR] >= s->demand_limit[GPR] - (int32_t) headroom ||
++          s->demand[UGPR] >= s->demand_limit[UGPR] -
++                                (int32_t) (headroom * jay_ugpr_per_gpr(shader));
++}
++
+ /*
+  * Calculate the change in register pressure from scheduling a given
+  * instuction. Based on jay_calculate_register_demands, but without the use of
+@@ -316,8 +330,13 @@ choose_inst(struct sched_ctx *s, enum sched_mode mode)
+    unsigned pressure_weight = (mode & PRESSURE) ? 1 : 0;
+ 
+    if (s->phase > EARLY && (mode & PRESSURE)) {
+-      latency_weight = s->aggression;
+-      pressure_weight = AGGRESSION_SCALE;
++      if ((mode & LATENCY) && s->use_headroom) {
++         pressure_weight = near_register_limit(s, s->headroom);
++         latency_weight = !pressure_weight;
++      } else {
++         latency_weight = s->aggression;
++         pressure_weight = AGGRESSION_SCALE;
++      }
+    }
+ 
+    int32_t min_score = INT32_MAX;
+@@ -326,7 +345,7 @@ choose_inst(struct sched_ctx *s, enum sched_mode mode)
+    util_dynarray_foreach(&s->it.heads, uint32_t, head) {
+       jay_inst *I = s->insts[*head];
+       int32_t score = 0;
+-      if (pressure_weight) {
++      if (mode & PRESSURE) {
+          assert(s->phase < POSTRA);
+ 
+          /* To minimize pressure, consider the effect on liveness. */
+@@ -647,20 +666,29 @@ pass(jay_function *f)
+          enum sched_result bw =
+             schedule_block(block, &sctx, memctx, BACKWARD | LATENCY);
+ 
+-         /* If we're falling over on pressure, try to schedule progressively
+-          * less aggressively in the hopes of getting /something/ successful.
+-          */
++         /* Compare pressure-aware aggression and headroom schedules. */
+          if (fwd != SUCCESS && bw == FAIL_PRESSURE) {
+             /* 20 down to 2 in steps of 2, then 1.5, 1, 1/2, 1/4, 1/8 */
+             static const uint8_t ladder[] = { 160, 144, 128, 112, 96,
+                                               80,  64,  48,  32,  16,
+                                               12,  8,   4,   2,   1 };
++            static const unsigned headrooms[] = { 0, 1, 2, 4, 8 };
+ 
++            sctx.use_headroom = false;
+             for (unsigned i = 0; i < ARRAY_SIZE(ladder) && bw != SUCCESS; i++) {
+                sctx.aggression = ladder[i];
+                bw = schedule_block(block, &sctx, memctx,
+                                    BACKWARD | PRESSURE | LATENCY);
+             }
++
++            if (sctx.aggression <= AGGRESSION_SCALE) {
++               sctx.use_headroom = true;
++               for (unsigned i = 0; i < ARRAY_SIZE(headrooms); i++) {
++                  sctx.headroom = headrooms[i];
++                  schedule_block(block, &sctx, memctx,
++                                 BACKWARD | PRESSURE | LATENCY);
++               }
++            }
+          }
+       } else {
+          schedule_block(block, &sctx, memctx, LATENCY);
+-- 
+2.47.0
+

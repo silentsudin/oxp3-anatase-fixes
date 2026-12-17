@@ -1,0 +1,51 @@
+From 46be315afdbcfdb201598d77b3a04c95d5dc9d00 Mon Sep 17 00:00:00 2001
+From: Michael Cheng <michael.cheng@intel.com>
+Date: Fri, 13 Nov 2026 10:43:08 -0800
+Subject: [PATCH] jay/performance: raise Xe3 sampler latency to 550
+
+Sweeping the sampler and untyped l3 latencies on PTL trace runs, raising
+the sampler latency from 214 to 550 with untyped left at 200 gave the
+best performance on Xe3.
+
+EU stall sampling on 52 traces show the effect: total EU time drops on
+37 titles, driven by fewer scoreboard SBID stalls (-1.63M)  waiting on
+sampler results, partly offset by more send-queue stalls (+0.84M).
+
+SIMD16:
+   Totals from 71613 (64.47% of 111082) affected shaders:
+   Instrs: 51147626 -> 51146837 (-0.00%); split: -0.23%, +0.23%
+   CodeSize: 617506040 -> 617574456 (+0.01%); split: -0.29%, +0.31%
+   Cycle count: 10265271661 -> 17176003405 (+67.32%); split: -0.02%, +67.34%
+
+SIMD32:
+   Totals from 42272 (85.94% of 49186) affected shaders:
+   Instrs: 14913459 -> 14900395 (-0.09%); split: -0.37%, +0.28%
+   CodeSize: 194792800 -> 194672816 (-0.06%); split: -0.41%, +0.34%
+   Cycle count: 194757042 -> 267474045 (+37.34%); split: -0.01%, +37.35%
+
+The cycle increase includes the higher cost assigned to sampler
+dependencies, so it is not a direct measure of scheduling changes.
+
++0.33% FPS for PTL CI trace run
+
+Signed-off-by: Michael Cheng <michael.cheng@intel.com>
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46526>
+---
+ src/intel/compiler/jay/jay_performance.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/src/intel/compiler/jay/jay_performance.c b/src/intel/compiler/jay/jay_performance.c
+index 04df8383..59ba9944 100644
+--- a/src/intel/compiler/jay/jay_performance.c
++++ b/src/intel/compiler/jay/jay_performance.c
+@@ -98,6 +98,7 @@ static const struct jay_latency_table xe2_latency = {
+ 
+ static const struct jay_latency_table xe3_latency = {
+    .parent = &general_latency,
++   .sampler_l3 = 550,
+ };
+ 
+ static const struct jay_latency_table *
+-- 
+2.56.0
+

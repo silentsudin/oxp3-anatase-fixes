@@ -1,0 +1,59 @@
+From d69c55534b1b3d51a74069b6126a4190918ebd7a Mon Sep 17 00:00:00 2001
+From: silentsudin <25103587+silentsudin@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 11:49:09 +0000
+Subject: [PATCH] anv: keep the full 64-bit size when importing a host pointer
+
+anv_device_import_bo_from_host_ptr() took its size as uint32_t, while
+its caller passes the 64-bit VkMemoryAllocateInfo::allocationSize and
+everything below it (gem_create_userptr, the VMA allocator, struct
+anv_bo) is 64-bit. A VK_EXT_external_memory_host import of 4 GiB or
+more was therefore cut to size mod 4 GiB:
+
+ - 4 GiB, 8 GiB: size 0, Xe rejects the userptr VM_BIND with EINVAL
+   and the device is lost.
+ - 6 GiB: vkAllocateMemory succeeds, but only the first 2 GiB are
+   bound; GPU reads above that return zeros.
+
+Savage Wind 0.7.0 imports its whole guest heap (6 GiB by default) this
+way on Intel and draws no text as a result.
+
+Tested on an Arc B390 (Xe KMD): a host heap of 3120, 4096, 6144 and
+8192 MiB is imported and the GPU copies back markers written at
+offsets up to the last 64 bytes, including above 4 GiB. Before this
+change, 4096/8192 lost the device and 6144 read zeros above 2 GiB.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/intel/vulkan/anv_allocator.c | 2 +-
+ src/intel/vulkan/anv_private.h   | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/intel/vulkan/anv_allocator.c b/src/intel/vulkan/anv_allocator.c
+index da065c5..0657dbd 100644
+--- a/src/intel/vulkan/anv_allocator.c
++++ b/src/intel/vulkan/anv_allocator.c
+@@ -1913,7 +1913,7 @@ anv_device_unmap_bo(struct anv_device *device,
+ 
+ VkResult
+ anv_device_import_bo_from_host_ptr(struct anv_device *device,
+-                                   void *host_ptr, uint32_t size,
++                                   void *host_ptr, uint64_t size,
+                                    enum anv_bo_alloc_flags alloc_flags,
+                                    uint64_t client_address,
+                                    struct anv_bo **bo_out)
+diff --git a/src/intel/vulkan/anv_private.h b/src/intel/vulkan/anv_private.h
+index df43104..ffd1e9a 100644
+--- a/src/intel/vulkan/anv_private.h
++++ b/src/intel/vulkan/anv_private.h
+@@ -3168,7 +3168,7 @@ VkResult anv_device_unmap_bo(struct anv_device *device,
+                              void *map, size_t map_size,
+                              bool replace);
+ VkResult anv_device_import_bo_from_host_ptr(struct anv_device *device,
+-                                            void *host_ptr, uint32_t size,
++                                            void *host_ptr, uint64_t size,
+                                             enum anv_bo_alloc_flags alloc_flags,
+                                             uint64_t client_address,
+                                             struct anv_bo **bo_out);
+-- 
+2.56.0
+

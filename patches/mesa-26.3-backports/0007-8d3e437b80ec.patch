@@ -1,0 +1,49 @@
+From 8d3e437b80ecbd4bf808b5a35f242be2fc5171b7 Mon Sep 17 00:00:00 2001
+From: Michael Cheng <michael.cheng@intel.com>
+Date: Wed, 4 Nov 2026 10:03:21 -0800
+Subject: [PATCH] jay: raise the minimum VRT size to 96 GRFs
+
+Small shaders were given as few as 32 GRFs per thread. 96 GRFs still
+allows the 10-thread maximum on Xe3 (1024 / 96 = 10), so shaders that
+need fewer registers get the extra room for free.
+
+Based on a patch from Alyssa Rosenzweig that set a minimum of 64.
+
+fossil-db on PTL:
+
+Totals:
+Instrs: 606631560 -> 603795759 (-0.47%); split: -0.51%, +0.04%
+CodeSize: 7531866080 -> 7493147488 (-0.51%); split: -0.57%, +0.06%
+Cycle count: 8360929067 -> 8291840069 (-0.83%); split: -0.91%, +0.08%
+GRF registers: 86057184 -> 123522656 (+43.54%)
+
+Totals from 874769 (69.76% of 1253897) affected shaders:
+Instrs: 178503010 -> 175667209 (-1.59%); split: -1.74%, +0.15%
+CodeSize: 2254964680 -> 2216246088 (-1.72%); split: -1.92%, +0.20%
+Cycle count: 3506473358 -> 3437384360 (-1.97%); split: -2.16%, +0.19%
+GRF registers: 46512352 -> 83977824 (+80.55%)
+
+Signed-off-by: Alyssa Rosenzweig <alyssa@rosenz.ca>
+Signed-off-by: Michael Cheng <michael.cheng@intel.com>
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/45911>
+---
+ src/intel/compiler/jay/jay_partition.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/src/intel/compiler/jay/jay_partition.c b/src/intel/compiler/jay/jay_partition.c
+index 03e30faa..f2b63075 100644
+--- a/src/intel/compiler/jay/jay_partition.c
++++ b/src/intel/compiler/jay/jay_partition.c
+@@ -426,7 +426,8 @@ jay_partition_grf(jay_shader *shader)
+       hw_grfs =
+          intel_vrt_register_file_size(shader->devinfo,
+                                       shader->prog_data->base.source_hash,
+-                                      uniform_grfs + estimate_nonunif_grf);
++                                      MAX2(uniform_grfs + estimate_nonunif_grf,
++                                           96));
+ 
+       /* We want to determine a good GPR/UGPR split by the demand calculation.
+        * At minimum we need to not spill UGPRs, but if GPR pressure is low we
+-- 
+2.56.0
+

@@ -1,0 +1,39 @@
+From d47f801240d85711c861b005c428603fa1aa4c1d Mon Sep 17 00:00:00 2001
+From: Nanley Chery <nanley.g.chery@intel.com>
+Date: Mon, 9 Feb 2026 17:22:11 -0500
+Subject: [PATCH] intel: Set Walker Direction to Z instead of Snake
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+"Volume 2d: Command Reference: Structures" of the ACM PRMs state that
+this should be the default setting.
+
+According to the performance CI (n=4, fast a/b), this improves the
+performance of a single trace on BMG:
+
+* ResidentEvilRequiem-trace-dx12-1080p-high-n=1920 +1.8%
+
+Reviewed-by: Paulo Zanoni <paulo.r.zanoni@intel.com>
+Reviewed-by: José Roberto de Souza <jose.souza@intel.com>
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46034>
+---
+ src/intel/genxml/gen125.xml | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/intel/genxml/gen125.xml b/src/intel/genxml/gen125.xml
+index fa5f7582..5e6f3dfe 100644
+--- a/src/intel/genxml/gen125.xml
++++ b/src/intel/genxml/gen125.xml
+@@ -1555,7 +1555,7 @@
+       <value name="EDSC_PSEXEC" value="1" />
+       <value name="EDSC_PREPS" value="2" />
+     </field>
+-    <field name="Walker Direction" dword="1" bits="23:23" type="uint" default="0">
++    <field name="Walker Direction" dword="1" bits="23:23" type="uint" default="1">
+       <value name="Snake Walk" value="0" />
+       <value name="Z Walk" value="1" />
+     </field>
+-- 
+2.56.0
+

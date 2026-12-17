@@ -1,0 +1,72 @@
+From 6442e3441eddc7c0d5c56701ade538121ed67e7d Mon Sep 17 00:00:00 2001
+From: Sagar Ghuge <sagar.ghuge@intel.com>
+Date: Mon, 5 Jan 2026 10:12:57 -0800
+Subject: [PATCH] anv: Use HPLOC for TLAS builds
+
+Some perf data on PTL:
+   Dying light         4.1%
+   Diablo IV           4.0%
+   Spiderman remasterd 3.5%
+   Elder scroll        2.2%
+   Plague tale requim  2.0%
+   Witcher 3           1.8%
+   Cyberpunk 2077      1.2%
+
+Signed-off-by: Sagar Ghuge <sagar.ghuge@intel.com>
+Acked-by: Felix DeGrood <felix.j.degrood@intel.com>
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/39164>
+---
+ src/intel/ds/intel_driver_ds.h                 | 2 +-
+ src/intel/vulkan/genX_acceleration_structure.c | 9 +++++++++
+ 2 files changed, 10 insertions(+), 1 deletion(-)
+
+diff --git a/src/intel/ds/intel_driver_ds.h b/src/intel/ds/intel_driver_ds.h
+index 4b480402..82384a44 100644
+--- a/src/intel/ds/intel_driver_ds.h
++++ b/src/intel/ds/intel_driver_ds.h
+@@ -147,7 +147,7 @@ struct intel_ds_device {
+    uint64_t event_id;
+ 
+    /* Tracepoint name perfetto identifiers for each of the events. */
+-   uint64_t tracepoint_iids[101];
++   uint64_t tracepoint_iids[102];
+ 
+    /* Protects submissions of u_trace data to trace_context */
+    simple_mtx_t trace_context_mutex;
+diff --git a/src/intel/vulkan/genX_acceleration_structure.c b/src/intel/vulkan/genX_acceleration_structure.c
+index 14c0b150..e9f90ebb 100644
+--- a/src/intel/vulkan/genX_acceleration_structure.c
++++ b/src/intel/vulkan/genX_acceleration_structure.c
+@@ -59,6 +59,9 @@ begin_debug_marker(VkCommandBuffer commandBuffer,
+    case VK_ACCELERATION_STRUCTURE_BUILD_STEP_PLOC_BUILD_INTERNAL:
+       trace_intel_begin_as_ploc_build_internal(&cmd_buffer->trace);
+       break;
++   case VK_ACCELERATION_STRUCTURE_BUILD_STEP_HPLOC_BUILD_INTERNAL:
++      trace_intel_begin_as_hploc_build_internal(&cmd_buffer->trace);
++      break;
+    case VK_ACCELERATION_STRUCTURE_BUILD_STEP_PAIR_TRIANGLES:
+       trace_intel_begin_as_pair_triangles(&cmd_buffer->trace);
+       break;
+@@ -97,6 +100,9 @@ end_debug_marker(VkCommandBuffer commandBuffer,
+    case VK_ACCELERATION_STRUCTURE_BUILD_STEP_PLOC_BUILD_INTERNAL:
+       trace_intel_end_as_ploc_build_internal(&cmd_buffer->trace);
+       break;
++   case VK_ACCELERATION_STRUCTURE_BUILD_STEP_HPLOC_BUILD_INTERNAL:
++      trace_intel_end_as_hploc_build_internal(&cmd_buffer->trace);
++      break;
+    case VK_ACCELERATION_STRUCTURE_BUILD_STEP_PAIR_TRIANGLES:
+       trace_intel_end_as_pair_triangles(&cmd_buffer->trace);
+       break;
+@@ -352,6 +358,9 @@ anv_get_build_config(VkDevice _device, struct vk_acceleration_structure_build_st
+ 
+    state->config.u64_keys =
+       state->build_info->type == VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
++
++   if (state->build_info->type == VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR)
++      state->config.internal_type = VK_INTERNAL_BUILD_TYPE_HPLOC;
+ }
+ 
+ static void
+-- 
+2.56.0
+
