@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: silentsudin <25103587+silentsudin@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 22:01:57 +0000
+Subject: [PATCH] drm/xe: export xe_ttm_bo_purge() for the CCS-only suspend
+ eviction
+
+Upstream commit 63503394dce5 ("drm/xe: only evict CCS buffers from TT on
+iGPU") purges DONTNEED buffers from xe_bo_evict.c through
+xe_ttm_bo_purge(), which drm-xe-next exports from xe_bo.c through an
+earlier change that 7.3.y does not carry. Export the 7.3.y function as
+it is: same signature, and its body only adds the !ttm_bo->ttm early
+return of the BO-without-resource fix.
+
+Local prerequisite for the backport of 63503394dce5 (patch 0163); drop
+it together with that patch once the kernel has the upstream export.
+---
+ drivers/gpu/drm/xe/xe_bo.c | 2 +-
+ drivers/gpu/drm/xe/xe_bo.h | 2 ++
+ 2 files changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_bo.c b/drivers/gpu/drm/xe/xe_bo.c
+index 1813c8ab0..6eb36d93f 100644
+--- a/drivers/gpu/drm/xe/xe_bo.c
++++ b/drivers/gpu/drm/xe/xe_bo.c
+@@ -1024,7 +1024,7 @@ void xe_bo_set_purgeable_state(struct xe_bo *bo,
+  *
+  * Return: 0 on success, negative error code on failure
+  */
+-static int xe_ttm_bo_purge(struct ttm_buffer_object *ttm_bo, struct ttm_operation_ctx *ctx)
++int xe_ttm_bo_purge(struct ttm_buffer_object *ttm_bo, struct ttm_operation_ctx *ctx)
+ {
+ 	struct xe_bo *bo = ttm_to_xe_bo(ttm_bo);
+ 	struct ttm_placement place = {};
+diff --git a/drivers/gpu/drm/xe/xe_bo.h b/drivers/gpu/drm/xe/xe_bo.h
+index 53a701d3d..e84f5c792 100644
+--- a/drivers/gpu/drm/xe/xe_bo.h
++++ b/drivers/gpu/drm/xe/xe_bo.h
+@@ -618,6 +618,8 @@ struct xe_bo_shrink_flags {
+ 	u32 writeback : 1;
+ };
+ 
++int xe_ttm_bo_purge(struct ttm_buffer_object *ttm_bo, struct ttm_operation_ctx *ctx);
++
+ long xe_bo_shrink(struct ttm_operation_ctx *ctx, struct ttm_buffer_object *bo,
+ 		  const struct xe_bo_shrink_flags flags,
+ 		  unsigned long *scanned);
+-- 
+2.56.0
+

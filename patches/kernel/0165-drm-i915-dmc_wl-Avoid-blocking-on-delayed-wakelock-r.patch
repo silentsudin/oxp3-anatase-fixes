@@ -1,0 +1,51 @@
+From 66d0a8db486fc43bff3877fecc7e104ad6937dea Mon Sep 17 00:00:00 2001
+From: Dibin Moolakadan Subrahmanian <dibin.moolakadan.subrahmanian@intel.com>
+Date: Wed, 11 Nov 2026 13:21:08 +0530
+Subject: [PATCH] drm/i915/dmc_wl: Avoid blocking on delayed wakelock release
+
+intel_dmc_wl_disable() flushes the pending wakelock release work,
+disables the wakelock mechanism and sets wl->enabled to false.
+It then clears DMC_WAKELOCK_CTL_REQ and sets wl->taken to false.
+
+Flushing the work forces it to run immediately and waits for completion.
+When the refcount is zero, the worker clears DMC_WAKELOCK_CTL_REQ and
+waits for ACK to clear. This adds workqueue scheduling and ACK polling
+to the DC-exit path, just before disable clears the request itself.
+
+Since intel_dmc_wl_put() queues the release DMC_WAKELOCK_HOLD_TIME later
+and the DC-exit path reaches disable well before that, the work remains
+pending and is forced to run. This delays the POWER_DOMAIN_DC_OFF get
+in intel_atomic_commit_tail() for the DC3CO case, where DC3CO is entered
+and exited on every flip. On a 3840x2400@120 eDP panel, dropping the
+forced run reduced that get by roughly 330 us.
+
+Cancel the pending work instead, so it is dropped rather than run. Once
+wl->enabled is false, subsequent puts do not queue release work.
+
+Use the sync variant so that an already-running worker is still waited
+for, as it was with the flush.
+
+Signed-off-by: Dibin Moolakadan Subrahmanian <dibin.moolakadan.subrahmanian@intel.com>
+Reviewed-by: Luca Coelho <luciano.coelho@intel.com>
+Signed-off-by: Suraj Kandpal <suraj.kandpal@intel.com>
+Link: https://patch.msgid.link/20261111075105.2166760-6-dibin.moolakadan.subrahmanian@intel.com
+---
+ drivers/gpu/drm/i915/display/intel_dmc_wl.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/i915/display/intel_dmc_wl.c b/drivers/gpu/drm/i915/display/intel_dmc_wl.c
+index c181c1a7..829ffe3b 100644
+--- a/drivers/gpu/drm/i915/display/intel_dmc_wl.c
++++ b/drivers/gpu/drm/i915/display/intel_dmc_wl.c
+@@ -400,7 +400,7 @@ void intel_dmc_wl_disable(struct intel_display *display)
+ 	if (!__intel_dmc_wl_supported(display))
+ 		return;
+ 
+-	intel_dmc_wl_flush_release_work(display);
++	cancel_delayed_work_sync(&wl->work);
+ 
+ 	spin_lock_irqsave(&wl->lock, flags);
+ 
+-- 
+2.56.0
+

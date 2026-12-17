@@ -177,7 +177,7 @@ components:
     state: working
     group: driver-stack
     headline: true
-    summary: "xe (VBT VS/PE-O backport, 7.3 VRR/DSB flip timing, resume out-of-memory fix, 7.2.8-7.2.13 stable fixes, IBC v3 on PTL, eDP HDR switches) plus iwlwifi/iwlmld and btintel/btintel_pcie fixes, built for the installed kernel and layered as kmod-oxp3."
+    summary: "xe (VBT VS/PE-O backport, resume out-of-memory fix, IBC v3 on PTL, eDP HDR switches, PCON VRR, no buffer eviction on s2idle, GT-reset timeout fix) plus iwlwifi/iwlmld and btintel/btintel_pcie fixes, built for the installed kernel (7.3.4 and 7.3.9) and layered as kmod-oxp3; the stable fixes Anatase now carries itself are in patches/subsumed/kernel."
     implementation:
       - patches/kernel
       - oxp3-fixes-fast.sh
